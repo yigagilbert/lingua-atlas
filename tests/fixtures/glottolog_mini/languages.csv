@@ -1,0 +1,46 @@
+ID,Name,Macroarea,Latitude,Longitude,Glottocode,ISO639P3code,Level,Countries,Family_ID,Language_ID,Closest_ISO369P3code,First_Year_Of_Documentation,Last_Year_Of_Documentation,Is_Isolate
+nilo1247,Nilotic,Africa,3.0381395153538513,33.47151992925147,nilo1247,,family,,,,,,,
+indo1319,Indo-European,Africa;Australia;Eurasia;North America;Papunesia;South America,41.890523093725214,33.0439576112962,indo1319,,family,,,,,,,
+atla1278,Atlantic-Congo,Africa;North America,9.740651496595556,-8.64239143073187,atla1278,,family,,,,,,,
+west2493,Western Nilotic,Africa,7.696781736963677,32.130637896335216,west2493,,family,,nilo1247,,,,,
+clas1257,Classical Indo-European,Africa;Australia;Eurasia;North America;Papunesia;South America,42.76935719786422,44.321547763335914,clas1257,,family,,indo1319,,,,,
+volt1241,Volta-Congo,Africa;North America,7.122989672195417,2.5658141435527506,volt1241,,family,,atla1278,,,,,
+lwoo1234,Lwoo,Africa,4.840015218745397,31.815702094025795,lwoo1234,,family,,nilo1247,,,,,
+germ1287,Germanic,Africa;Australia;Eurasia;North America;Papunesia;South America,50.74959799500929,20.883353986000053,germ1287,,family,,indo1319,,,,,
+benu1247,Benue-Congo,Africa;North America,7.305869618611701,8.141294227634807,benu1247,,family,,atla1278,,,,,
+sout2831,Southern Lwoo,Africa,2.2171224999999994,32.75995833333333,sout2831,,family,,nilo1247,,,,,
+nort3152,Northwest Germanic,Africa;Australia;Eurasia;North America;Papunesia;South America,55.34983654801853,9.600437593000024,nort3152,,family,,indo1319,,,,,
+bant1294,Bantoid,Africa,5.882859967389608,12.02048006251577,bant1294,,family,,atla1278,,,,,
+lang1323,Lango-Kumam,Africa,1.9430749999999999,33.133449999999996,lang1323,,family,,nilo1247,,,,,
+acol1236,Acoli,Africa,3.57738,32.5147,acol1236,ach,language,SS;UG,nilo1247,,ach,,,false
+adho1241,Adhola-Alur-Luo,Africa,1.1309125,32.631725,adho1241,,family,,nilo1247,,,,,
+west2793,West Germanic,Africa;Australia;Eurasia;North America;Papunesia;South America,51.62753273294446,7.161232578666682,west2793,,family,,indo1319,,,,,
+sout3152,Southern Bantoid,Africa,2.989995855293826,13.874257553866755,sout3152,,family,,atla1278,,,,,
+lang1324,Lango (Uganda),Africa,2.13867,33.0553,lang1324,laj,language,UG,nilo1247,,laj,,,false
+adho1242,Adhola-Luo,Africa,-0.10030500000000003,34.26185,adho1242,,family,,nilo1247,,,,,
+nort3175,North Sea Germanic,Africa;Australia;Eurasia;North America;Papunesia;South America,52.684903698833374,5.783266881833379,nort3175,,family,,indo1319,,,,,
+narr1281,Narrow Bantu,Africa,-5.550093756749943,20.644674414509733,narr1281,,family,,atla1278,,,,,
+luok1236,Luo (Kenya and Tanzania),Africa,-0.93296,34.4896,luok1236,luo,language,KE;TZ,nilo1247,,luo,,,false
+angl1264,Anglo-Frisian,Africa;Australia;Eurasia;North America;Papunesia;South America,52.73102448100008,1.69703209700009,angl1264,,family,,indo1319,,,,,
+east2731,East Bantu,Africa,-12.34811632600344,31.06249446957863,east2731,,family,,atla1278,,,,,
+angl1265,Anglic,Africa;Australia;Eurasia;North America;Papunesia;South America,52.58606399850004,-2.2754780919999567,angl1265,,family,,indo1319,,,,,
+nort3203,Northeast Savanna Bantu,Africa,-4.669256907505835,34.37778250549081,nort3203,,family,,atla1278,,,,,
+late1254,Later Anglic,Africa;Australia;Eurasia;North America;Papunesia;South America,54.11212799700007,-3.240956183999913,late1254,,family,,indo1319,,,,,
+grea1289,Great Lakes Bantu,Africa,-0.41282643713315487,32.096335953434725,grea1289,,family,,atla1278,,,,,
+nort3209,Northeast Coastal Bantu,Africa,-5.4057089190864,38.20201746312349,nort3209,,family,,atla1278,,,,,
+merc1242,Middle-Modern English,Africa;Australia;Eurasia;North America;Papunesia;South America,52.29986666666666,-2.9196000000000004,merc1242,,family,,indo1319,,,,,
+west2841,West Nyanza,Africa,-0.4268718025492614,32.67868335628116,west2841,,family,,atla1278,,,,,
+coas1317,Coastal NEC Bantu,Africa,-5.838962497999944,39.36182701900009,coas1317,,family,,atla1278,,,,,
+macr1271,Macro-English,Africa;Australia;Eurasia;North America;Papunesia;South America,53.0,-1.0,macr1271,,family,,indo1319,,,,,
+ruta1242,Rutara,Africa,-1.271548188431856,31.994899045895654,ruta1242,,family,,atla1278,,,,,
+nort3220,North Nyanza,Africa,0.4178045833333333,33.36246766666667,nort3220,,family,,atla1278,,,,,
+saba1282,Sabaki-Swahili,Africa,-5.2648472119137315,39.845863775780074,saba1282,,family,,atla1278,,,,,
+stan1293,English,Africa;Eurasia;South America,53.0,-1.0,stan1293,eng,language,AU;BM;BR;BZ;CA;CC;CK;CU;CX;DO;FK;GB;GG;GI;GP;GS;GT;GY;HN;IE;IM;IO;JE;KY;LR;MX;NF;NZ;PN;SH;SR;UM;US;VE;ZA,indo1319,,eng,,,false
+nort3228,North Rutara,Africa,0.795500965096855,30.944831134736596,nort3228,,family,,atla1278,,,,,
+gand1255,Ganda,Africa,0.66884,32.15153,gand1255,lug,language,UG,atla1278,,lug,,,false
+swah1254,Swahili (G.40),Africa,-2.554823166666667,39.291045499999996,swah1254,,family,,atla1278,,,,,
+nkor1240,Nkore-Kiga-Nyoro-Tooro,Africa,0.004585000000000006,30.6121,nkor1240,,family,,atla1278,,,,,
+momb1256,Mombasa-Lamu-Inland Swahili,Africa,-6.221433333333334,34.555099999999996,momb1256,,family,,atla1278,,,,,
+nkor1241,Nkore-Kiga,Africa,-0.7537550000000001,30.2301,nkor1241,,family,,atla1278,,,,,
+swah1253,Swahili,Africa,-8.25605,37.624,swah1253,swh,language,BI;KE;MZ;RW;SO;TZ;UG,atla1278,,swh,,,false
+nyan1307,Nyankole,Africa,-0.46364,30.548,nyan1307,nyn,language,RW;TZ;UG,atla1278,,nyn,,,false

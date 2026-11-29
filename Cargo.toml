@@ -1,0 +1,28 @@
+[package]
+name = "lingua-atlas"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.99"
+description = "A connected graph of the world's languages and the AI resources that exist for them, built on Relate by Neo4j."
+license = "Apache-2.0"
+
+[lib]
+name = "atlas"
+path = "src/lib.rs"
+
+[[bin]]
+name = "atlas"
+path = "src/main.rs"
+
+[dependencies]
+relate = "1.4"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+csv = "1"
+isolang = "2"
+rust_iso3166 = "0.2"
+serde_json = { version = "1", features = ["preserve_order"] }
+ureq = { version = "3", features = ["json"] }
+
+[profile.release]
+debug = false
