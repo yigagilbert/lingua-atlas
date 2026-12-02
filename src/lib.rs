@@ -1,5 +1,6 @@
 //! Lingua Atlas: the world's languages and their AI resources as one Relate graph.
 
+pub mod build;
 pub mod codes;
 pub mod db;
 pub mod glottolog;

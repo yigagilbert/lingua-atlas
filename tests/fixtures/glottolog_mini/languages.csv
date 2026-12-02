@@ -44,3 +44,8 @@ momb1256,Mombasa-Lamu-Inland Swahili,Africa,-6.221433333333334,34.55509999999999
 nkor1241,Nkore-Kiga,Africa,-0.7537550000000001,30.2301,nkor1241,,family,,atla1278,,,,,
 swah1253,Swahili,Africa,-8.25605,37.624,swah1253,swh,language,BI;KE;MZ;RW;SO;TZ;UG,atla1278,,swh,,,false
 nyan1307,Nyankole,Africa,-0.46364,30.548,nyan1307,nyn,language,RW;TZ;UG,atla1278,,nyn,,,false
+sign1238,Sign Language,Africa;Australia;Eurasia;North America;Papunesia;South America,,,sign1238,,family,,,,,,,
+deaf1237,L1 Sign Language,Africa;Australia;Eurasia;North America;Papunesia;South America,,,deaf1237,,family,,sign1238,,,,,
+lsfi1234,LSFic,Africa;Eurasia;North America;Papunesia;South America,,,lsfi1234,,family,,sign1238,,,,,
+asli1244,ASLic,Africa;Eurasia;North America;Papunesia;South America,,,asli1244,,family,,sign1238,,,,,
+ugan1238,Ugandan Sign Language,Africa,0.2475,32.4829,ugan1238,ugn,language,UG,sign1238,,ugn,,,false

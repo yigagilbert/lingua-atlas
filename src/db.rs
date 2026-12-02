@@ -85,9 +85,24 @@ impl Store {
     }
 }
 
-/// Convert a Relate value to JSON. Graph entities become their property maps.
+fn props(map: &relate::PropertyMap) -> Json {
+    Json::Object(map.iter().map(|(k, v)| (k.clone(), to_json(v))).collect())
+}
+
+/// Convert a Relate value to JSON.
+/// Nodes become `{"labels": [...], "properties": {...}}`, relationships
+/// `{"type": "...", "properties": {...}}`, paths `{"nodes": [...], "relationships": [...]}`.
+/// Other non-JSON values (temporal, point, UUID, vector, bytes) become their display strings.
 pub fn to_json(value: &Value) -> Json {
     match value {
+        Value::Node(n) => {
+            json!({ "labels": n.labels.as_ref(), "properties": props(&n.properties) })
+        }
+        Value::Relationship(r) => json!({ "type": r.rel_type, "properties": props(&r.properties) }),
+        Value::Path(p) => json!({
+            "nodes": p.nodes.iter().map(|n| to_json(&Value::Node(n.clone().into()))).collect::<Vec<_>>(),
+            "relationships": p.rels.iter().map(|r| to_json(&Value::Relationship(r.clone().into()))).collect::<Vec<_>>(),
+        }),
         Value::Null => Json::Null,
         Value::Bool(b) => Json::Bool(*b),
         Value::Int(i) => json!(i),

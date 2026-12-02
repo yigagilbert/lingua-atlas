@@ -246,18 +246,20 @@ fn get_json(agent: &ureq::Agent, url: &str, token: Option<&str>) -> Result<Json>
     get_page(agent, url, token).map(|(body, _)| body)
 }
 
-fn merge(seen: &mut BTreeMap<(String, String), Json>, rec: Json) {
+/// Add a fetched record. A record seen again replaces the earlier one (newest metadata
+/// wins); only the language set is unioned, because each language query adds the language
+/// it was found under.
+fn merge(seen: &mut BTreeMap<(String, String), Json>, mut rec: Json) {
     let key = (
         rec["kind"].as_str().unwrap_or_default().to_string(),
         rec["id"].as_str().unwrap_or_default().to_string(),
     );
-    if let Some(existing) = seen.get_mut(&key) {
+    if let Some(existing) = seen.get(&key) {
         let mut langs: BTreeSet<String> = strings(existing.get("languages")).into_iter().collect();
         langs.extend(strings(rec.get("languages")));
-        existing["languages"] = json!(langs);
-    } else {
-        seen.insert(key, rec);
+        rec["languages"] = json!(langs);
     }
+    seen.insert(key, rec);
 }
 
 fn write_jsonl(path: &Path, records: impl IntoIterator<Item = Json>) -> Result<usize> {
@@ -408,65 +410,77 @@ pub fn fetch(
     })
 }
 
-/// Fetch base models that are referenced but missing, so license inheritance is checkable.
-pub fn resolve_lineage(path: impl AsRef<Path>, depth: usize, token: Option<&str>) -> Result<usize> {
+fn unavailable_reason(e: &anyhow::Error) -> String {
+    match e.downcast_ref::<ureq::Error>() {
+        Some(ureq::Error::StatusCode(401)) => "gated or private (401)".to_string(),
+        Some(ureq::Error::StatusCode(403)) => "access denied (403)".to_string(),
+        Some(ureq::Error::StatusCode(404)) => "not found, deleted or renamed (404)".to_string(),
+        _ => format!("{e:#}"),
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ResolveReport {
+    pub models: usize,
+    pub datasets: usize,
+    pub unavailable: usize,
+}
+
+/// Fetch base models and training datasets that are referenced but missing, so licence
+/// inheritance can be checked. Follows base models until none are missing (up to
+/// `max_rounds`). IDs that fail once (deleted, renamed, private or gated) aren't requested
+/// again; they stay as stubs and the queries report them as INCOMPLETE.
+pub fn resolve_lineage(
+    path: impl AsRef<Path>,
+    max_rounds: usize,
+    token: Option<&str>,
+) -> Result<ResolveReport> {
     let path = path.as_ref();
     let agent = ureq::Agent::new_with_defaults();
     let mut records: BTreeMap<(String, String), Json> = read_jsonl(path)?
         .into_iter()
-        .map(|r| {
-            (
-                (
-                    r["kind"].as_str().unwrap_or_default().to_string(),
-                    r["id"].as_str().unwrap_or_default().to_string(),
-                ),
-                r,
-            )
-        })
+        .map(|r| (key(&r), r))
         .collect();
-    let mut added = 0;
-    // IDs that failed once (deleted, renamed, private or gated) are not requested again.
-    let mut unavailable: BTreeSet<String> = BTreeSet::new();
-    for _ in 0..depth {
-        let missing: BTreeSet<String> = records
-            .values()
-            .flat_map(|r| r["derived_from"].as_array().cloned().unwrap_or_default())
-            .filter_map(|d| d["id"].as_str().map(String::from))
-            .filter(|id| !records.contains_key(&("model".to_string(), id.clone())))
-            .filter(|id| !unavailable.contains(id))
-            .collect();
+    let mut report = ResolveReport::default();
+    let mut unavailable: BTreeSet<(String, String)> = BTreeSet::new();
+    for _ in 0..max_rounds {
+        let mut missing: BTreeSet<(String, String)> = BTreeSet::new();
+        for r in records.values() {
+            for d in r["derived_from"].as_array().into_iter().flatten() {
+                if let Some(id) = d["id"].as_str() {
+                    missing.insert(("model".to_string(), id.to_string()));
+                }
+            }
+            for id in strings(r.get("trained_on")) {
+                missing.insert(("dataset".to_string(), id));
+            }
+        }
+        missing.retain(|k| !records.contains_key(k) && !unavailable.contains(k));
         if missing.is_empty() {
             break;
         }
-        for id in missing {
-            match get_json(&agent, &format!("{}/models/{id}", api()), token) {
+        for (kind, id) in missing {
+            let url = format!("{}/{}s/{id}", api(), kind);
+            match get_json(&agent, &url, token) {
                 Ok(info) => {
-                    records.insert(("model".into(), id), normalise("model", &info, None));
-                    added += 1;
+                    records.insert((kind.clone(), id), normalise(&kind, &info, None));
+                    if kind == "model" {
+                        report.models += 1
+                    } else {
+                        report.datasets += 1
+                    }
                 }
                 Err(e) => {
-                    let reason = match e.downcast_ref::<ureq::Error>() {
-                        Some(ureq::Error::StatusCode(401)) => "gated or private (401)".to_string(),
-                        Some(ureq::Error::StatusCode(403)) => "access denied (403)".to_string(),
-                        Some(ureq::Error::StatusCode(404)) => {
-                            "not found, deleted or renamed (404)".to_string()
-                        }
-                        _ => format!("{e:#}"),
-                    };
-                    eprintln!("  unavailable {id}: {reason}");
-                    unavailable.insert(id);
+                    eprintln!("  unavailable {kind} {id}: {}", unavailable_reason(&e));
+                    unavailable.insert((kind, id));
                 }
             }
         }
+        write_jsonl(path, records.values().cloned())?;
     }
-    if !unavailable.is_empty() {
-        eprintln!(
-            "  {} base models unavailable; they stay as stubs and lineage reports them as INCOMPLETE",
-            unavailable.len()
-        );
-    }
+    report.unavailable = unavailable.len();
     write_jsonl(path, records.into_values())?;
-    Ok(added)
+    Ok(report)
 }
 
 fn upsert(label: &str) -> String {
@@ -477,7 +491,8 @@ SET a.url = r.url, a.downloads = r.downloads, a.likes = r.likes,
     a.last_modified = r.last_modified, a.stub = false,
     a.language_count = size(r.languages)
 MERGE (lic:License {{id: r.license.id}})
-SET lic.commercial = r.license.commercial, lic.family = r.license.family
+SET lic.commercial = r.license.commercial, lic.derivatives = r.license.derivatives,
+    lic.family = r.license.family
 MERGE (a)-[:LICENSED_AS]->(lic)"
     )
 }
@@ -528,8 +543,19 @@ pub struct LoadReport {
 }
 
 pub fn load_records(store: &mut Store, records: &[Json]) -> Result<LoadReport> {
+    // Re-classify licences from their IDs, so classification changes apply to existing
+    // snapshots without a new fetch.
+    let records: Vec<Json> = records
+        .iter()
+        .cloned()
+        .map(|mut r| {
+            let id = r["license"]["id"].as_str().map(String::from);
+            r["license"] = classify(id.as_deref()).to_json();
+            r
+        })
+        .collect();
     let (models, datasets): (Vec<Json>, Vec<Json>) =
-        records.iter().cloned().partition(|r| r["kind"] == "model");
+        records.into_iter().partition(|r| r["kind"] == "model");
     for (label, rows) in [("Model", &models), ("Dataset", &datasets)] {
         store.write_batches(&upsert(label), rows, 500)?;
         store.write_batches(&covers(label), rows, 500)?;
@@ -545,4 +571,25 @@ pub fn load_records(store: &mut Store, records: &[Json]) -> Result<LoadReport> {
 
 pub fn load(store: &mut Store, jsonl: impl AsRef<Path>) -> Result<LoadReport> {
     load_records(store, &read_jsonl(jsonl)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refetched_record_replaces_metadata_and_unions_languages() {
+        let mut seen = BTreeMap::new();
+        merge(
+            &mut seen,
+            json!({ "kind": "model", "id": "a/b", "languages": ["lug"], "license": { "id": "mit" } }),
+        );
+        merge(
+            &mut seen,
+            json!({ "kind": "model", "id": "a/b", "languages": ["ach"], "license": { "id": "cc-by-nc-4.0" } }),
+        );
+        let rec = &seen[&("model".to_string(), "a/b".to_string())];
+        assert_eq!(rec["license"]["id"], "cc-by-nc-4.0");
+        assert_eq!(rec["languages"], json!(["ach", "lug"]));
+    }
 }

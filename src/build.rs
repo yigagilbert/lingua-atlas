@@ -1,0 +1,73 @@
+//! Building the store from scratch.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde_json::Value as Json;
+
+use crate::db::{Row, Store};
+use crate::{glottolog, huggingface, queries};
+
+#[derive(Debug)]
+pub struct BuildReport {
+    pub glottolog: glottolog::LoadReport,
+    pub huggingface: Option<huggingface::LoadReport>,
+    /// Model counts per base-model chain verdict.
+    pub verdicts: Vec<Row>,
+}
+
+/// Build a new store at `store_path` from Glottolog and, optionally, a fetch-hf JSONL file.
+///
+/// Every build starts from an empty store: it writes `<name>.building.rl` next to the target
+/// and renames it over the old store only on success, so stale facts never survive a rebuild
+/// and a failed build leaves the previous store intact. (The temporary name keeps the `.rl`
+/// extension because Relate picks single-file mode from it.)
+pub fn build(
+    store_path: impl AsRef<Path>,
+    glottolog_dir: impl AsRef<Path>,
+    hf: Option<&str>,
+    dialects: bool,
+) -> Result<BuildReport> {
+    let target = store_path.as_ref().to_path_buf();
+    let tmp = building_path(&target);
+    if tmp.exists() {
+        std::fs::remove_file(&tmp).with_context(|| format!("removing stale {}", tmp.display()))?;
+    }
+    let report = {
+        let mut store = Store::open(&tmp, false)?;
+        store.init_schema()?;
+        let glottolog = glottolog::load(&mut store, glottolog_dir, dialects)?;
+        let (huggingface, verdicts) = match hf {
+            Some(path) => {
+                let loaded = huggingface::load(&mut store, path)?;
+                queries::compute_verdicts(&mut store)?;
+                let verdicts = store.rows(
+                    "MATCH (m:Model) RETURN m.base_verdict AS verdict, count(*) AS models ORDER BY verdict",
+                    Json::Null,
+                )?;
+                (Some(loaded), verdicts)
+            }
+            None => (None, Vec::new()),
+        };
+        BuildReport {
+            glottolog,
+            huggingface,
+            verdicts,
+        }
+    };
+    if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::rename(&tmp, &target)
+        .with_context(|| format!("moving {} to {}", tmp.display(), target.display()))?;
+    Ok(report)
+}
+
+/// `data/atlas.rl` -> `data/atlas.building.rl`.
+pub fn building_path(target: &Path) -> PathBuf {
+    let stem = target
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("atlas");
+    target.with_file_name(format!("{stem}.building.rl"))
+}

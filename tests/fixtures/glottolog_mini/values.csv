@@ -48,3 +48,8 @@ swah1253-classification,swah1253,classification,atla1278/volt1241/benu1247/bant1
 swah1253-aes,swah1253,aes,1,aes-not_endangered,"Swahili (swh-swh) = 1 (National). Statutory national language (2021, Written Laws Miscellaneous Amendment Act, no.3/2020).",723916,
 nyan1307-classification,nyan1307,classification,atla1278/volt1241/benu1247/bant1294/sout3152/narr1281/east2731/nort3203/grea1289/west2841/ruta1242/nort3228/nkor1240/nkor1241,,,,
 nyan1307-aes,nyan1307,aes,1,aes-not_endangered,"Nyankore (nyn-nyn) = 4 (Educational). De facto language of provincial identity in Bushenyi, Mbarara, Ntungamo districts.",723916,
+deaf1237-classification,deaf1237,classification,sign1238,,,,
+lsfi1234-classification,lsfi1234,classification,sign1238/deaf1237,,,,
+asli1244-classification,asli1244,classification,sign1238/deaf1237/lsfi1234,,,,
+ugan1238-classification,ugan1238,classification,sign1238/deaf1237/lsfi1234/asli1244,,,,
+ugan1238-aes,ugan1238,aes,1,aes-not_endangered,"Ugandan Sign Language (ugn-ugn) = 5 (Developing). Recognized language (1995, Constitution, Article XXIV(d)).",723916,

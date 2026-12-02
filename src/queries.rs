@@ -1,8 +1,55 @@
 //! The atlas query pack. Each query answers one question a graph answers better than a table.
 //!
-//! Statuses are explicit: a missing or unknown license is INCOMPLETE, never assumed fine.
+//! Statuses are explicit: a missing or unknown licence is INCOMPLETE, never assumed fine.
+//!
+//! Commercial eligibility is decided by the whole base-model chain, not the model's own
+//! card: `base_verdict` (computed at build time by [`BASE_VERDICTS`]) is
+//! - BLOCKED if the model or any base model it derives from is non-commercial, or if any
+//!   base model forbids derivatives;
+//! - INCOMPLETE if any link in the chain has an unknown licence or wasn't fetched;
+//! - CLEAR otherwise.
+//!
+//! Training-data licences are reported separately by `lineage` as an advisory: whether a
+//! dataset's licence binds models trained on it is legally unsettled, so it doesn't change
+//! coverage.
 
-use crate::db::Row;
+use anyhow::Result;
+use serde_json::Value as Json;
+
+use crate::db::{Row, Store};
+
+/// Tasks for which sign languages are excluded from the denominator.
+pub const SPEECH_TASKS: &[&str] = &["asr", "tts", "speech-to-speech"];
+/// Glottolog's top-level node for sign languages.
+pub const SIGN_FAMILY: &str = "sign1238";
+
+pub fn is_speech_task(task: &str) -> bool {
+    SPEECH_TASKS.contains(&task)
+}
+
+/// Build-time pass: set `base_verdict` on every model by walking its full
+/// `DERIVED_FROM` chain (no depth limit; Cypher's relationship uniqueness stops cycles).
+pub const BASE_VERDICTS: &str = r#"
+MATCH (m:Model)
+OPTIONAL MATCH p = (m)-[:DERIVED_FROM*0..]->(a:Model)
+WITH m, a, min(length(p)) AS depth
+OPTIONAL MATCH (a)-[:LICENSED_AS]->(lic:License)
+WITH m, collect({
+       stub: coalesce(a.stub, false),
+       commercial: lic.commercial,
+       no_derivatives: depth > 0 AND lic.derivatives = false
+     }) AS chain
+SET m.base_verdict = CASE
+  WHEN any(x IN chain WHERE x.commercial = false OR x.no_derivatives) THEN 'BLOCKED'
+  WHEN any(x IN chain WHERE x.stub OR x.commercial IS NULL) THEN 'INCOMPLETE'
+  ELSE 'CLEAR'
+END
+"#;
+
+pub fn compute_verdicts(store: &mut Store) -> Result<()> {
+    store.rows(BASE_VERDICTS, Json::Null)?;
+    Ok(())
+}
 
 /// Look up a languoid by name, ISO 639-3 code or glottocode.
 pub const FIND: &str = r#"
@@ -20,45 +67,49 @@ LIMIT 15
 /// Only *targeted* models count as coverage: models whose card lists at most `$max_langs`
 /// languages (dedicated or regional). A model listing 1,000+ languages is recorded but doesn't
 /// make a language COVERED; a language with only such models is MULTILINGUAL_ONLY.
+/// A targeted model counts as commercial only if its base-model chain is CLEAR.
 /// Publishers (the HF namespace) are counted too, so one author's experiment sweep reads as one.
+/// For speech tasks, sign languages are left out (`$speech`).
 pub const GAPS: &str = r#"
 MATCH (:Country {code: $country})<-[:SPOKEN_IN]-(l:Language)
+WHERE NOT ($speech AND l.family = 'sign1238')
 OPTIONAL MATCH (a)-[:COVERS]->(l)
 WHERE EXISTS { (a)-[:FOR_TASK]->(:Task {name: $task}) }
-OPTIONAL MATCH (a)-[:LICENSED_AS]->(lic:License)
-WITH l, a, lic, coalesce(a:Model AND a.language_count <= $max_langs, false) AS targeted
+WITH l, a, coalesce(a:Model AND a.language_count <= $max_langs, false) AS targeted
 WITH l,
      count(DISTINCT CASE WHEN targeted THEN a.id END) AS targeted_models,
      count(DISTINCT CASE WHEN targeted THEN split(a.id, '/')[0] END) AS targeted_publishers,
-     count(DISTINCT CASE WHEN targeted AND lic.commercial = true THEN a.id END) AS targeted_commercial,
-     count(DISTINCT CASE WHEN targeted AND lic.commercial IS NULL THEN a.id END) AS targeted_unknown,
+     count(DISTINCT CASE WHEN targeted AND a.base_verdict = 'CLEAR' THEN a.id END) AS commercial_clear,
+     count(DISTINCT CASE WHEN targeted AND a.base_verdict = 'INCOMPLETE' THEN a.id END) AS unverified,
      count(DISTINCT CASE WHEN a:Model THEN a.id END) AS all_models,
      count(DISTINCT CASE WHEN a:Dataset THEN a.id END) AS datasets
 RETURN l.name AS language, l.glottocode AS glottocode, l.iso AS iso,
        l.endangerment AS endangerment,
-       targeted_models, targeted_publishers, targeted_commercial, all_models, datasets,
+       targeted_models, targeted_publishers, commercial_clear, unverified, all_models, datasets,
        CASE
          WHEN all_models = 0 AND datasets = 0 THEN 'NOTHING'
          WHEN all_models = 0 THEN 'DATA_ONLY'
          WHEN targeted_models = 0 THEN 'MULTILINGUAL_ONLY'
-         WHEN targeted_commercial > 0 THEN 'COVERED'
-         WHEN targeted_unknown > 0 THEN 'INCOMPLETE'
+         WHEN commercial_clear > 0 THEN 'COVERED'
+         WHEN unverified > 0 THEN 'INCOMPLETE'
          ELSE 'NON_COMMERCIAL_ONLY'
        END AS status
-ORDER BY targeted_commercial, targeted_publishers, targeted_models, all_models, datasets, language
+ORDER BY commercial_clear, unverified, targeted_publishers, targeted_models, all_models,
+         datasets, language
 "#;
 
-/// Q2. Closest related languages (Glottolog tree distance) that have targeted models for a task.
-/// The family filter prunes; the distance itself is a path walk over CHILD_OF.
+/// Q2. Closest related languages (Glottolog tree distance) that have targeted models for a
+/// task, excluding the language itself. With `$commercial`, only models whose base-model
+/// chain is CLEAR count. The family filter prunes; the distance is a path walk over CHILD_OF.
 pub const NEAREST: &str = r#"
 MATCH (t:Language)
 WHERE t.glottocode = $lang OR t.iso = $lang
 MATCH (m:Model)-[:FOR_TASK]->(:Task {name: $task})
-WHERE m.language_count <= $max_langs
+WHERE m.language_count <= $max_langs AND (NOT $commercial OR m.base_verdict = 'CLEAR')
 MATCH (m)-[:COVERS]->(o:Language)
-WHERE o.family = t.family
+WHERE o.family = t.family AND o <> t
 WITH t, o, collect(DISTINCT m.id) AS model_ids
-MATCH p = shortestPath((t)-[:CHILD_OF*0..60]-(o))
+MATCH p = shortestPath((t)-[:CHILD_OF*1..60]-(o))
 WITH t, o, model_ids, p, length(p) AS distance
 RETURN t.name AS target, o.name AS related_language, o.glottocode AS glottocode,
        distance, [n IN nodes(p) | n.name] AS tree_path,
@@ -67,30 +118,44 @@ ORDER BY distance, model_count DESC
 LIMIT $k
 "#;
 
-/// Q3. Everything a model inherits from (base models, training data), with licenses.
-pub const LINEAGE: &str = r#"
+/// Q3a. A model's base-model chain, each ancestor once at its shortest depth, with licences.
+/// No depth limit.
+pub const LINEAGE_BASE: &str = r#"
 MATCH (m:Model {id: $id})
-MATCH path = (m)-[:DERIVED_FROM|TRAINED_ON*0..8]->(a)
+MATCH p = (m)-[:DERIVED_FROM*0..]->(a:Model)
+WITH a, min(length(p)) AS depth
 OPTIONAL MATCH (a)-[:LICENSED_AS]->(lic:License)
-RETURN a.id AS artifact, CASE WHEN a:Dataset THEN 'dataset' ELSE 'model' END AS kind,
-       length(path) AS depth, coalesce(a.stub, false) AS stub,
-       lic.id AS license, lic.commercial AS commercial,
-       [r IN relationships(path) | type(r)] AS via
+RETURN a.id AS artifact, 'base model' AS role, depth, coalesce(a.stub, false) AS stub,
+       lic.id AS license, lic.commercial AS commercial, lic.derivatives AS derivatives
 ORDER BY depth, artifact
 "#;
 
-/// Q4. Languages with no targeted model for a task, ranked by their nearest relative that has one.
+/// Q3b. Datasets that the model or any of its base models was trained on, with licences.
+pub const LINEAGE_DATA: &str = r#"
+MATCH (m:Model {id: $id})
+MATCH p = (m)-[:DERIVED_FROM*0..]->(:Model)-[:TRAINED_ON]->(d:Dataset)
+WITH d, min(length(p)) AS depth
+OPTIONAL MATCH (d)-[:LICENSED_AS]->(lic:License)
+RETURN d.id AS artifact, 'training data' AS role, depth, coalesce(d.stub, false) AS stub,
+       lic.id AS license, lic.commercial AS commercial, lic.derivatives AS derivatives
+ORDER BY depth, artifact
+"#;
+
+/// Q4. Languages without a targeted model for a task, ranked by their nearest relative that
+/// has one. With `$commercial`, "has one" means a targeted model with a CLEAR base-model
+/// chain, both for deciding what is a gap and for choosing sources.
 pub const TRANSFER_READY: &str = r#"
 MATCH (:Country {code: $country})<-[:SPOKEN_IN]-(l:Language)
-WHERE NOT EXISTS {
-  MATCH (l)<-[:COVERS]-(m0:Model)-[:FOR_TASK]->(:Task {name: $task})
-  WHERE m0.language_count <= $max_langs
-}
+WHERE NOT ($speech AND l.family = 'sign1238')
+  AND NOT EXISTS {
+    MATCH (l)<-[:COVERS]-(m0:Model)-[:FOR_TASK]->(:Task {name: $task})
+    WHERE m0.language_count <= $max_langs AND (NOT $commercial OR m0.base_verdict = 'CLEAR')
+  }
 WITH DISTINCT l
 MATCH (m:Model)-[:FOR_TASK]->(:Task {name: $task})
-WHERE m.language_count <= $max_langs
+WHERE m.language_count <= $max_langs AND (NOT $commercial OR m.base_verdict = 'CLEAR')
 MATCH (m)-[:COVERS]->(o:Language)
-WHERE o.family = l.family
+WHERE o.family = l.family AND o <> l
 WITH l, o, count(DISTINCT m) AS models
 MATCH p = shortestPath((l)-[:CHILD_OF*1..60]-(o))
 WITH l, o, models, length(p) AS distance
@@ -102,8 +167,21 @@ RETURN l.name AS gap_language, l.glottocode AS glottocode, l.endangerment AS end
 ORDER BY distance, gap_language
 "#;
 
+/// How many languages count as gaps under the same rules as [`TRANSFER_READY`], so the CLI
+/// can report the ones without a resourced relative within range.
+pub const TRANSFER_GAP_COUNT: &str = r#"
+MATCH (:Country {code: $country})<-[:SPOKEN_IN]-(l:Language)
+WHERE NOT ($speech AND l.family = 'sign1238')
+  AND NOT EXISTS {
+    MATCH (l)<-[:COVERS]-(m0:Model)-[:FOR_TASK]->(:Task {name: $task})
+    WHERE m0.language_count <= $max_langs AND (NOT $commercial OR m0.base_verdict = 'CLEAR')
+  }
+RETURN count(DISTINCT l) AS gaps
+"#;
+
 /// Models covering one language for a task, narrowest first, to see what "coverage" means.
-/// Tiers: dedicated (<= 10 languages), regional (<= `$max_langs`), broad (more).
+/// Tiers: dedicated (<= 10 languages, and within `$max_langs`), regional (<= `$max_langs`),
+/// broad (more).
 pub const MODELS: &str = r#"
 MATCH (l:Language)
 WHERE l.glottocode = $lang OR l.iso = $lang
@@ -111,11 +189,11 @@ MATCH (m:Model)-[:COVERS]->(l)
 WHERE EXISTS { (m)-[:FOR_TASK]->(:Task {name: $task}) }
 OPTIONAL MATCH (m)-[:LICENSED_AS]->(lic:License)
 RETURN m.id AS model, m.language_count AS languages, lic.id AS license,
-       m.downloads AS downloads,
+       m.base_verdict AS base_chain, m.downloads AS downloads,
        CASE
+         WHEN m.language_count > $max_langs THEN 'broad'
          WHEN m.language_count <= 10 THEN 'dedicated'
-         WHEN m.language_count <= $max_langs THEN 'regional'
-         ELSE 'broad'
+         ELSE 'regional'
        END AS kind
 ORDER BY languages, downloads DESC
 "#;
@@ -132,13 +210,36 @@ CALL () { MATCH ()-[r]->() RETURN count(r) AS relationships }
 RETURN languages, families, countries, models, datasets, stubs, relationships
 "#;
 
-/// BLOCKED if any ancestor is non-commercial, INCOMPLETE if any is unknown or a stub, else CLEAR.
+/// Verdict over the base-model chain rows of [`LINEAGE_BASE`]: BLOCKED if any link is
+/// non-commercial or an ancestor forbids derivatives, INCOMPLETE if any is unknown or a
+/// stub, else CLEAR. Must agree with [`BASE_VERDICTS`].
 pub fn lineage_verdict(rows: &[Row]) -> &'static str {
     if rows.is_empty() {
         return "NOT_FOUND";
     }
-    if rows.iter().any(|r| r["commercial"] == false) {
+    let blocked = rows.iter().any(|r| {
+        r["commercial"] == false
+            || (r["derivatives"] == false && r["depth"].as_i64().unwrap_or(0) > 0)
+    });
+    if blocked {
         return "BLOCKED";
+    }
+    if rows
+        .iter()
+        .any(|r| r["stub"] == true || r["commercial"].is_null())
+    {
+        return "INCOMPLETE";
+    }
+    "CLEAR"
+}
+
+/// Advisory verdict over training-data rows of [`LINEAGE_DATA`].
+pub fn data_verdict(rows: &[Row]) -> &'static str {
+    if rows.is_empty() {
+        return "NONE_DECLARED";
+    }
+    if rows.iter().any(|r| r["commercial"] == false) {
+        return "NON_COMMERCIAL_DATA";
     }
     if rows
         .iter()
