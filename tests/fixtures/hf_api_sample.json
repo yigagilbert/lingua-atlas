@@ -1,45 +1,251 @@
 [
-  {"kind": "model", "queried": "lug", "info": {
-    "id": "example-org/whisper-small-lug", "pipeline_tag": "automatic-speech-recognition",
-    "tags": ["transformers", "pytorch", "lg", "en", "license:apache-2.0",
-             "base_model:example-org/whisper-small", "base_model:finetune:example-org/whisper-small",
-             "dataset:example-org/lug-speech"],
-    "cardData": {"language": ["lg", "en"], "license": "apache-2.0"},
-    "downloads": 120, "likes": 3, "lastModified": "2026-10-01T00:00:00"}},
-  {"kind": "model", "queried": null, "info": {
-    "id": "example-org/whisper-small", "pipeline_tag": "automatic-speech-recognition",
-    "tags": ["transformers", "license:apache-2.0"],
-    "cardData": {"language": ["en", "sw"], "license": "apache-2.0"},
-    "downloads": 9000, "likes": 50, "lastModified": "2026-01-01T00:00:00"}},
-  {"kind": "model", "queried": "ach", "info": {
-    "id": "example-org/asr-ach-nc", "pipeline_tag": "automatic-speech-recognition",
-    "tags": ["ach", "license:cc-by-nc-4.0"],
-    "cardData": {"language": "ach", "license": "cc-by-nc-4.0"},
-    "downloads": 15, "likes": 0, "lastModified": "2026-09-01T00:00:00"}},
-  {"kind": "model", "queried": "lug", "info": {
-    "id": "example-org/tts-lug-derived", "pipeline_tag": "text-to-speech",
-    "tags": ["lg", "license:mit", "base_model:adapter:example-org/unknown-base"],
-    "cardData": {"language": ["lg"], "license": "mit"},
-    "downloads": 4, "likes": 0, "lastModified": "2026-11-01T00:00:00"}},
-  {"kind": "model", "queried": "lug", "info": {
-    "id": "example-org/asr-lug-on-nc-data", "pipeline_tag": "automatic-speech-recognition",
-    "tags": ["lg", "license:apache-2.0", "dataset:example-org/lug-nc-corpus"],
-    "cardData": {"language": ["lg"], "license": "apache-2.0"},
-    "downloads": 2, "likes": 0, "lastModified": "2026-11-02T00:00:00"}},
-  {"kind": "dataset", "queried": "lug", "info": {
-    "id": "example-org/lug-speech",
-    "tags": ["task_categories:automatic-speech-recognition", "language:lg", "license:cc-by-4.0"],
-    "cardData": {}, "downloads": 80, "likes": 2, "lastModified": "2026-08-01T00:00:00"}},
-  {"kind": "dataset", "queried": "lug", "info": {
-    "id": "example-org/lug-nc-corpus",
-    "tags": ["task_categories:automatic-speech-recognition", "language:lg", "license:cc-by-nc-sa-4.0"],
-    "cardData": {}, "downloads": 5, "likes": 0, "lastModified": "2026-08-02T00:00:00"}},
-  {"kind": "dataset", "queried": "laj", "info": {
-    "id": "example-org/laj-text",
-    "tags": ["task_categories:translation", "language:laj", "license:other"],
-    "cardData": {}, "downloads": 1, "likes": 0, "lastModified": "2026-07-01T00:00:00"}},
-  {"kind": "dataset", "queried": "nyn", "info": {
-    "id": "example-org/nyn-speech",
-    "tags": ["task_categories:automatic-speech-recognition", "language:nyn", "license:cc-by-4.0"],
-    "cardData": {}, "downloads": 9, "likes": 0, "lastModified": "2026-07-02T00:00:00"}}
+ {
+  "kind": "model",
+  "queried": "lug",
+  "info": {
+   "id": "example-org/whisper-small-lug",
+   "pipeline_tag": "automatic-speech-recognition",
+   "tags": [
+    "transformers",
+    "pytorch",
+    "lg",
+    "en",
+    "license:apache-2.0",
+    "base_model:example-org/whisper-small",
+    "base_model:finetune:example-org/whisper-small",
+    "dataset:example-org/lug-speech"
+   ],
+   "cardData": {
+    "language": [
+     "lg",
+     "en"
+    ],
+    "license": "apache-2.0"
+   },
+   "downloads": 120,
+   "likes": 3,
+   "lastModified": "2026-10-01T00:00:00"
+  }
+ },
+ {
+  "kind": "model",
+  "queried": null,
+  "info": {
+   "id": "example-org/whisper-small",
+   "pipeline_tag": "automatic-speech-recognition",
+   "tags": [
+    "transformers",
+    "license:apache-2.0"
+   ],
+   "cardData": {
+    "language": [
+     "en",
+     "sw"
+    ],
+    "license": "apache-2.0"
+   },
+   "downloads": 9000,
+   "likes": 50,
+   "lastModified": "2026-01-01T00:00:00"
+  }
+ },
+ {
+  "kind": "model",
+  "queried": "ach",
+  "info": {
+   "id": "example-org/asr-ach-nc",
+   "pipeline_tag": "automatic-speech-recognition",
+   "tags": [
+    "ach",
+    "license:cc-by-nc-4.0"
+   ],
+   "cardData": {
+    "language": "ach",
+    "license": "cc-by-nc-4.0"
+   },
+   "downloads": 15,
+   "likes": 0,
+   "lastModified": "2026-09-01T00:00:00"
+  }
+ },
+ {
+  "kind": "model",
+  "queried": "lug",
+  "info": {
+   "id": "example-org/tts-lug-derived",
+   "pipeline_tag": "text-to-speech",
+   "tags": [
+    "lg",
+    "license:mit",
+    "base_model:adapter:example-org/unknown-base"
+   ],
+   "cardData": {
+    "language": [
+     "lg"
+    ],
+    "license": "mit"
+   },
+   "downloads": 4,
+   "likes": 0,
+   "lastModified": "2026-11-01T00:00:00"
+  }
+ },
+ {
+  "kind": "model",
+  "queried": "lug",
+  "info": {
+   "id": "example-org/asr-lug-on-nc-data",
+   "pipeline_tag": "automatic-speech-recognition",
+   "tags": [
+    "lg",
+    "license:apache-2.0",
+    "dataset:example-org/lug-nc-corpus"
+   ],
+   "cardData": {
+    "language": [
+     "lg"
+    ],
+    "license": "apache-2.0"
+   },
+   "downloads": 2,
+   "likes": 0,
+   "lastModified": "2026-11-02T00:00:00"
+  }
+ },
+ {
+  "kind": "dataset",
+  "queried": "lug",
+  "info": {
+   "id": "example-org/lug-speech",
+   "tags": [
+    "task_categories:automatic-speech-recognition",
+    "language:lg",
+    "license:cc-by-4.0"
+   ],
+   "cardData": {},
+   "downloads": 80,
+   "likes": 2,
+   "lastModified": "2026-08-01T00:00:00"
+  }
+ },
+ {
+  "kind": "dataset",
+  "queried": "lug",
+  "info": {
+   "id": "example-org/lug-nc-corpus",
+   "tags": [
+    "task_categories:automatic-speech-recognition",
+    "language:lg",
+    "license:cc-by-nc-sa-4.0"
+   ],
+   "cardData": {},
+   "downloads": 5,
+   "likes": 0,
+   "lastModified": "2026-08-02T00:00:00"
+  }
+ },
+ {
+  "kind": "dataset",
+  "queried": "laj",
+  "info": {
+   "id": "example-org/laj-text",
+   "tags": [
+    "task_categories:translation",
+    "language:laj",
+    "license:other"
+   ],
+   "cardData": {},
+   "downloads": 1,
+   "likes": 0,
+   "lastModified": "2026-07-01T00:00:00"
+  }
+ },
+ {
+  "kind": "dataset",
+  "queried": "nyn",
+  "info": {
+   "id": "example-org/nyn-speech",
+   "tags": [
+    "task_categories:automatic-speech-recognition",
+    "language:nyn",
+    "license:cc-by-4.0"
+   ],
+   "cardData": {},
+   "downloads": 9,
+   "likes": 0,
+   "lastModified": "2026-07-02T00:00:00"
+  }
+ },
+ {
+  "kind": "model",
+  "queried": "laj",
+  "info": {
+   "id": "example-org/massive-asr-50",
+   "pipeline_tag": "automatic-speech-recognition",
+   "tags": [
+    "license:apache-2.0"
+   ],
+   "cardData": {
+    "language": [
+     "en",
+     "fr",
+     "de",
+     "es",
+     "it",
+     "pt",
+     "nl",
+     "sv",
+     "da",
+     "no",
+     "fi",
+     "pl",
+     "cs",
+     "sk",
+     "hu",
+     "ro",
+     "bg",
+     "el",
+     "ru",
+     "uk",
+     "tr",
+     "ar",
+     "fa",
+     "hi",
+     "bn",
+     "ur",
+     "ta",
+     "te",
+     "ml",
+     "kn",
+     "mr",
+     "gu",
+     "pa",
+     "zh",
+     "ja",
+     "ko",
+     "vi",
+     "th",
+     "id",
+     "ms",
+     "tl",
+     "sw",
+     "yo",
+     "ig",
+     "ha",
+     "am",
+     "so",
+     "zu",
+     "xh",
+     "af",
+     "lg",
+     "ach",
+     "laj"
+    ],
+    "license": "apache-2.0"
+   },
+   "downloads": 50000,
+   "likes": 10,
+   "lastModified": "2026-06-01T00:00:00"
+  }
+ }
 ]

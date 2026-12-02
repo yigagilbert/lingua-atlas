@@ -21,6 +21,9 @@ struct Cli {
     /// Print JSON instead of a table
     #[arg(long, global = true)]
     json: bool,
+    /// A model counts as dedicated coverage only if its card lists at most this many languages
+    #[arg(long, global = true, default_value_t = 40)]
+    max_langs: i64,
     #[command(subcommand)]
     command: Command,
 }
@@ -46,9 +49,12 @@ enum Command {
         countries: Vec<String>,
         #[arg(long, default_value = DEFAULT_HF)]
         out: String,
-        /// Max results per language tag
-        #[arg(long, default_value_t = 1000)]
+        /// Max results per language tag (follows pagination up to this)
+        #[arg(long, default_value_t = 5000)]
         limit: usize,
+        /// Ignore earlier progress and fetch every language again
+        #[arg(long)]
+        fresh: bool,
         /// Also fetch base models that are referenced but missing
         #[arg(long)]
         resolve_lineage: bool,
@@ -80,6 +86,15 @@ enum Command {
     },
     /// Base models, training data and licenses behind a model, with a commercial-use verdict
     Lineage { model: String },
+    /// Models covering one language for a task, dedicated first, with how many languages each lists
+    Models {
+        /// Glottocode or ISO 639-3 code
+        lang: String,
+        #[arg(long, default_value = "asr")]
+        task: String,
+    },
+    /// Run a read-only Cypher query against the store
+    Query { cypher: String },
     /// Look up a language by name, ISO code or glottocode
     Find { q: String },
     /// Store summary
@@ -116,6 +131,7 @@ fn main() -> Result<()> {
             countries,
             out,
             limit,
+            fresh,
             resolve_lineage,
         } => {
             let countries: Vec<String> =
@@ -139,8 +155,18 @@ fn main() -> Result<()> {
                 isos.len(),
                 countries.join(",")
             );
-            let n = huggingface::fetch(&isos, &out, limit, token.as_deref())?;
-            println!("wrote {n} records to {out}");
+            let report = huggingface::fetch(&isos, &out, limit, token.as_deref(), fresh)?;
+            println!(
+                "wrote {} records to {out} ({} languages fetched, {} already done)",
+                report.records, report.fetched, report.skipped_done
+            );
+            if !report.failed.is_empty() {
+                println!(
+                    "{} languages failed: {}. Run the same command again to retry them.",
+                    report.failed.len(),
+                    report.failed.join(",")
+                );
+            }
             if resolve_lineage {
                 println!(
                     "resolved {} base models",
@@ -151,11 +177,20 @@ fn main() -> Result<()> {
         command => {
             let mut store = Store::open(&cli.store, true)?;
             let rows = match &command {
-                Command::Gaps { country, task } => store.rows(queries::GAPS, json!({ "country": country.to_uppercase(), "task": task }))?,
-                Command::Nearest { lang, task, k } => store.rows(queries::NEAREST, json!({ "lang": lang, "task": task, "k": k }))?,
+                Command::Gaps { country, task } => store.rows(
+                    queries::GAPS,
+                    json!({ "country": country.to_uppercase(), "task": task, "max_langs": cli.max_langs }),
+                )?,
+                Command::Nearest { lang, task, k } => store.rows(
+                    queries::NEAREST,
+                    json!({ "lang": lang, "task": task, "k": k, "max_langs": cli.max_langs }),
+                )?,
                 Command::Transfer { country, task, max_distance } => store.rows(
                     queries::TRANSFER_READY,
-                    json!({ "country": country.to_uppercase(), "task": task, "max_distance": max_distance }),
+                    json!({
+                        "country": country.to_uppercase(), "task": task,
+                        "max_distance": max_distance, "max_langs": cli.max_langs,
+                    }),
                 )?,
                 Command::Lineage { model } => {
                     let rows = store.rows(queries::LINEAGE, json!({ "id": model }))?;
@@ -168,6 +203,11 @@ fn main() -> Result<()> {
                     rows
                 }
                 Command::Find { q } => store.rows(queries::FIND, json!({ "q": q }))?,
+                Command::Models { lang, task } => store.rows(
+                    queries::MODELS,
+                    json!({ "lang": lang, "task": task, "max_langs": cli.max_langs }),
+                )?,
+                Command::Query { cypher } => store.rows(cypher, Json::Null)?,
                 _ => store.rows(queries::STATS, Json::Null)?,
             };
             if cli.json {

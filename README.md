@@ -72,11 +72,25 @@ atlas gaps --country UG --task asr              # coverage status per language
 atlas nearest laj --task asr                    # closest relatives of Lango with ASR models
 atlas transfer --country UG --task asr          # gaps ranked by nearest resourced relative
 atlas lineage <org/model>                       # commercial-use verdict with the full chain
+atlas models lug --task asr                     # what "coverage" consists of for one language
+atlas query "MATCH (t:Task) RETURN t.name"      # any read-only Cypher
 ```
 
-Statuses are explicit. `COVERED`, `NON_COMMERCIAL_ONLY`, `DATA_ONLY`, `NOTHING`, and
-`INCOMPLETE` when a license is missing or a base model wasn't fetched. Unknown is never
-treated as permitted.
+**Dedicated vs broad coverage.** Many models list hundreds of languages on their card. Such a
+model is recorded, but a language only counts as served when a *dedicated* model covers it:
+one whose card lists at most `--max-langs` languages (default 40, which keeps regional
+multilingual models and excludes 100+ language ones).
+
+| Status | Meaning |
+|---|---|
+| `COVERED` | at least one dedicated, commercially usable model |
+| `NON_COMMERCIAL_ONLY` | dedicated models exist, all non-commercial |
+| `INCOMPLETE` | dedicated models exist, licenses unknown |
+| `MULTILINGUAL_ONLY` | only broad models list it |
+| `DATA_ONLY` | datasets but no models |
+| `NOTHING` | no models or datasets |
+
+Unknown licenses are never treated as permitted.
 
 ### Use it from an agent (MCP)
 
@@ -106,7 +120,10 @@ atlas build --hf data/raw/hf.jsonl
 ```
 
 `fetch-hf` writes normalised records to `data/raw/hf.jsonl` (committed), so the graph can be
-rebuilt offline. Setting `HF_TOKEN` raises Hugging Face rate limits but isn't required.
+rebuilt offline. It saves after every language and resumes where it stopped: if a run is
+interrupted or some languages fail, run the same command again. `--fresh` starts over.
+Setting `HF_TOKEN` raises Hugging Face rate limits but isn't required; `HF_ENDPOINT` points
+it at a mirror.
 
 ### Tests
 

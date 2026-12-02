@@ -27,7 +27,13 @@ use crate::codes::{query_tags, to_iso3};
 use crate::db::Store;
 use crate::licenses::classify;
 
-const API: &str = "https://huggingface.co/api";
+/// HF Hub API root. `HF_ENDPOINT` overrides the host (the variable HF's own tools use for
+/// mirrors), e.g. `HF_ENDPOINT=https://hf-mirror.com`.
+fn api() -> String {
+    let host =
+        std::env::var("HF_ENDPOINT").unwrap_or_else(|_| "https://huggingface.co".to_string());
+    format!("{}/api", host.trim_end_matches('/'))
+}
 
 fn task_name(raw: &str) -> String {
     match raw {
@@ -139,13 +145,105 @@ pub fn normalise(kind: &str, info: &Json, queried_iso3: Option<&str>) -> Json {
     })
 }
 
-fn get_json(agent: &ureq::Agent, url: &str, token: Option<&str>) -> Result<Json> {
-    let mut request = agent.get(url);
-    if let Some(t) = token {
-        request = request.header("Authorization", &format!("Bearer {t}"));
+/// Fields requested from list endpoints. Asking for only these (instead of `full=true`)
+/// keeps responses small: `full` includes every repo's file listing.
+const MODEL_FIELDS: &[&str] = &[
+    "pipeline_tag",
+    "tags",
+    "cardData",
+    "downloads",
+    "likes",
+    "lastModified",
+];
+const DATASET_FIELDS: &[&str] = &["tags", "cardData", "downloads", "likes", "lastModified"];
+/// Responses above this are refused. Large, but bounded.
+const MAX_BODY: u64 = 256 * 1024 * 1024;
+const RETRIES: u32 = 4;
+
+fn expand(fields: &[&str]) -> String {
+    fields.iter().map(|f| format!("&expand={f}")).collect()
+}
+
+/// GET a JSON page. Returns the body and the next-page URL from the `Link` header, if any.
+/// Retries with backoff on network errors, 429 and 5xx.
+fn get_page(agent: &ureq::Agent, url: &str, token: Option<&str>) -> Result<(Json, Option<String>)> {
+    let mut attempt = 0;
+    loop {
+        let mut request = agent.get(url);
+        if let Some(t) = token {
+            request = request.header("Authorization", &format!("Bearer {t}"));
+        }
+        let outcome = request
+            .call()
+            .map_err(anyhow::Error::from)
+            .and_then(|mut response| {
+                let next = response
+                    .headers()
+                    .get("link")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(next_link);
+                let body = response
+                    .body_mut()
+                    .with_config()
+                    .limit(MAX_BODY)
+                    .read_json::<Json>()?;
+                Ok((body, next))
+            });
+        match outcome {
+            Ok(page) => return Ok(page),
+            Err(e) => {
+                let retryable = !matches!(
+                    e.downcast_ref::<ureq::Error>(),
+                    Some(ureq::Error::StatusCode(code)) if *code < 500 && *code != 429
+                );
+                attempt += 1;
+                if !retryable || attempt > RETRIES {
+                    return Err(e.context(format!("GET {url}")));
+                }
+                let wait = 2u64.pow(attempt);
+                eprintln!("    retry {attempt}/{RETRIES} in {wait}s: {e}");
+                sleep(Duration::from_secs(wait));
+            }
+        }
     }
-    let mut response = request.call().with_context(|| format!("GET {url}"))?;
-    Ok(response.body_mut().read_json::<Json>()?)
+}
+
+/// Parse `<https://...>; rel="next"` out of a Link header.
+fn next_link(header: &str) -> Option<String> {
+    header.split(',').find_map(|part| {
+        let (url, params) = part.split_once(';')?;
+        params.contains("rel=\"next\"").then(|| {
+            url.trim()
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .to_string()
+        })
+    })
+}
+
+/// Follow pagination until `max` items or no next page.
+fn list_all(
+    agent: &ureq::Agent,
+    first: String,
+    token: Option<&str>,
+    max: usize,
+) -> Result<Vec<Json>> {
+    let mut items = Vec::new();
+    let mut url = Some(first);
+    while let Some(u) = url {
+        let (page, next) = get_page(agent, &u, token)?;
+        items.extend(page.as_array().cloned().unwrap_or_default());
+        if items.len() >= max {
+            items.truncate(max);
+            break;
+        }
+        url = next;
+    }
+    Ok(items)
+}
+
+fn get_json(agent: &ureq::Agent, url: &str, token: Option<&str>) -> Result<Json> {
+    get_page(agent, url, token).map(|(body, _)| body)
 }
 
 fn merge(seen: &mut BTreeMap<(String, String), Json>, rec: Json) {
@@ -184,38 +282,130 @@ pub fn read_jsonl(path: impl AsRef<Path>) -> Result<Vec<Json>> {
         .collect()
 }
 
-/// Query HF for each language and write normalised JSONL. Returns records written.
+fn key(rec: &Json) -> (String, String) {
+    (
+        rec["kind"].as_str().unwrap_or_default().to_string(),
+        rec["id"].as_str().unwrap_or_default().to_string(),
+    )
+}
+
+fn progress_path(out: &Path) -> std::path::PathBuf {
+    out.with_extension("progress")
+}
+
+/// Fetch metadata for one language: every query tag, models and datasets.
+fn fetch_language(
+    agent: &ureq::Agent,
+    iso3: &str,
+    max_per_tag: usize,
+    token: Option<&str>,
+) -> Result<Vec<Json>> {
+    let page = max_per_tag.min(1000);
+    let root = api();
+    let mut records = Vec::new();
+    for tag in query_tags(iso3) {
+        let models = format!(
+            "{root}/models?filter={tag}&limit={page}{}",
+            expand(MODEL_FIELDS)
+        );
+        for info in list_all(agent, models, token, max_per_tag)? {
+            records.push(normalise("model", &info, Some(iso3)));
+        }
+        let datasets = format!(
+            "{root}/datasets?filter=language:{tag}&limit={page}{}",
+            expand(DATASET_FIELDS)
+        );
+        for info in list_all(agent, datasets, token, max_per_tag)? {
+            records.push(normalise("dataset", &info, Some(iso3)));
+        }
+        sleep(Duration::from_millis(200));
+    }
+    Ok(records)
+}
+
+#[derive(Debug)]
+pub struct FetchReport {
+    pub records: usize,
+    pub fetched: usize,
+    pub skipped_done: usize,
+    pub failed: Vec<String>,
+}
+
+/// Query HF for each language and write normalised JSONL.
+///
+/// Saves after every language and records finished languages in `<out>.progress`, so an
+/// interrupted run resumes where it stopped. A language that keeps failing is reported and
+/// skipped, not fatal; re-running retries it. `fresh` ignores earlier progress.
 pub fn fetch(
     iso3_codes: &[String],
     out: impl AsRef<Path>,
-    limit: usize,
+    max_per_tag: usize,
     token: Option<&str>,
-) -> Result<usize> {
-    let agent = ureq::Agent::new_with_defaults();
-    let mut seen = BTreeMap::new();
-    for iso3 in iso3_codes {
-        for tag in query_tags(iso3) {
-            let models = get_json(
-                &agent,
-                &format!("{API}/models?filter={tag}&full=true&cardData=true&limit={limit}"),
-                token,
-            )?;
-            for info in models.as_array().into_iter().flatten() {
-                merge(&mut seen, normalise("model", info, Some(iso3)));
-            }
-            let datasets = get_json(
-                &agent,
-                &format!("{API}/datasets?filter=language:{tag}&full=true&limit={limit}"),
-                token,
-            )?;
-            for info in datasets.as_array().into_iter().flatten() {
-                merge(&mut seen, normalise("dataset", info, Some(iso3)));
-            }
-            sleep(Duration::from_millis(200));
+    fresh: bool,
+) -> Result<FetchReport> {
+    let out = out.as_ref();
+    let progress = progress_path(out);
+    let mut done: BTreeSet<String> = BTreeSet::new();
+    let mut seen: BTreeMap<(String, String), Json> = BTreeMap::new();
+    if !fresh && out.exists() {
+        for rec in read_jsonl(out)? {
+            seen.insert(key(&rec), rec);
         }
-        eprintln!("  {iso3}: {} records so far", seen.len());
+        if let Ok(text) = fs::read_to_string(&progress) {
+            done.extend(
+                text.lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(String::from),
+            );
+        }
+    } else if progress.exists() {
+        fs::remove_file(&progress)?;
     }
-    write_jsonl(out.as_ref(), seen.into_values())
+
+    let agent = ureq::Agent::new_with_defaults();
+    let (mut fetched, mut skipped_done, mut failed) = (0, 0, Vec::new());
+    let total = iso3_codes.len();
+    for (i, iso3) in iso3_codes.iter().enumerate() {
+        if done.contains(iso3) {
+            skipped_done += 1;
+            continue;
+        }
+        match fetch_language(&agent, iso3, max_per_tag, token) {
+            Ok(records) => {
+                let n = records.len();
+                for rec in records {
+                    merge(&mut seen, rec);
+                }
+                write_jsonl(out, seen.values().cloned())?;
+                let mut file = fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&progress)?;
+                writeln!(file, "{iso3}")?;
+                fetched += 1;
+                eprintln!(
+                    "  [{}/{total}] {iso3}: {n} hits, {} records total",
+                    i + 1,
+                    seen.len()
+                );
+            }
+            Err(e) => {
+                eprintln!(
+                    "  [{}/{total}] {iso3}: FAILED, will retry on next run: {e:#}",
+                    i + 1
+                );
+                failed.push(iso3.clone());
+            }
+        }
+    }
+    write_jsonl(out, seen.values().cloned())?;
+    Ok(FetchReport {
+        records: seen.len(),
+        fetched,
+        skipped_done,
+        failed,
+    })
 }
 
 /// Fetch base models that are referenced but missing, so license inheritance is checkable.
@@ -235,25 +425,45 @@ pub fn resolve_lineage(path: impl AsRef<Path>, depth: usize, token: Option<&str>
         })
         .collect();
     let mut added = 0;
+    // IDs that failed once (deleted, renamed, private or gated) are not requested again.
+    let mut unavailable: BTreeSet<String> = BTreeSet::new();
     for _ in 0..depth {
         let missing: BTreeSet<String> = records
             .values()
             .flat_map(|r| r["derived_from"].as_array().cloned().unwrap_or_default())
             .filter_map(|d| d["id"].as_str().map(String::from))
             .filter(|id| !records.contains_key(&("model".to_string(), id.clone())))
+            .filter(|id| !unavailable.contains(id))
             .collect();
         if missing.is_empty() {
             break;
         }
         for id in missing {
-            match get_json(&agent, &format!("{API}/models/{id}"), token) {
+            match get_json(&agent, &format!("{}/models/{id}", api()), token) {
                 Ok(info) => {
                     records.insert(("model".into(), id), normalise("model", &info, None));
                     added += 1;
                 }
-                Err(e) => eprintln!("  skip {id}: {e}"),
+                Err(e) => {
+                    let reason = match e.downcast_ref::<ureq::Error>() {
+                        Some(ureq::Error::StatusCode(401)) => "gated or private (401)".to_string(),
+                        Some(ureq::Error::StatusCode(403)) => "access denied (403)".to_string(),
+                        Some(ureq::Error::StatusCode(404)) => {
+                            "not found, deleted or renamed (404)".to_string()
+                        }
+                        _ => format!("{e:#}"),
+                    };
+                    eprintln!("  unavailable {id}: {reason}");
+                    unavailable.insert(id);
+                }
             }
         }
+    }
+    if !unavailable.is_empty() {
+        eprintln!(
+            "  {} base models unavailable; they stay as stubs and lineage reports them as INCOMPLETE",
+            unavailable.len()
+        );
     }
     write_jsonl(path, records.into_values())?;
     Ok(added)
@@ -264,7 +474,8 @@ fn upsert(label: &str) -> String {
         "UNWIND $rows AS r
 MERGE (a:{label} {{id: r.id}})
 SET a.url = r.url, a.downloads = r.downloads, a.likes = r.likes,
-    a.last_modified = r.last_modified, a.stub = false
+    a.last_modified = r.last_modified, a.stub = false,
+    a.language_count = size(r.languages)
 MERGE (lic:License {{id: r.license.id}})
 SET lic.commercial = r.license.commercial, lic.family = r.license.family
 MERGE (a)-[:LICENSED_AS]->(lic)"

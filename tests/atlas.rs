@@ -71,14 +71,17 @@ fn queries_answer_the_four_questions() {
     let nearest = store
         .rows(
             queries::NEAREST,
-            json!({ "lang": "lang1324", "task": "asr", "k": 50 }),
+            json!({ "lang": "lang1324", "task": "asr", "k": 50, "max_langs": 40 }),
         )
         .unwrap();
     assert_eq!(by(&nearest, "related_language", "Acoli")["distance"], 3);
 
     // Q1
     let gaps = store
-        .rows(queries::GAPS, json!({ "country": "UG", "task": "asr" }))
+        .rows(
+            queries::GAPS,
+            json!({ "country": "UG", "task": "asr", "max_langs": 40 }),
+        )
         .unwrap();
     assert_eq!(by(&gaps, "language", "Ganda")["status"], "COVERED");
     assert_eq!(
@@ -86,13 +89,48 @@ fn queries_answer_the_four_questions() {
         "NON_COMMERCIAL_ONLY"
     );
     assert_eq!(by(&gaps, "language", "Nyankole")["status"], "DATA_ONLY");
-    assert_eq!(by(&gaps, "language", "Lango (Uganda)")["status"], "NOTHING");
+    // Lango is only listed by a 53-language model: recorded, but not coverage.
+    assert_eq!(
+        by(&gaps, "language", "Lango (Uganda)")["status"],
+        "MULTILINGUAL_ONLY"
+    );
+    assert_eq!(by(&gaps, "language", "Lango (Uganda)")["all_models"], 1);
+    assert_eq!(
+        by(&gaps, "language", "Lango (Uganda)")["dedicated_models"],
+        0
+    );
+    // Raising the threshold makes the broad model count.
+    let loose = store
+        .rows(
+            queries::GAPS,
+            json!({ "country": "UG", "task": "asr", "max_langs": 100 }),
+        )
+        .unwrap();
+    assert_eq!(
+        by(&loose, "language", "Lango (Uganda)")["status"],
+        "COVERED"
+    );
+
+    let models = store
+        .rows(
+            queries::MODELS,
+            json!({ "lang": "lug", "task": "asr", "max_langs": 40 }),
+        )
+        .unwrap();
+    assert_eq!(
+        by(&models, "model", "example-org/massive-asr-50")["kind"],
+        "broad"
+    );
+    assert_eq!(
+        by(&models, "model", "example-org/whisper-small-lug")["kind"],
+        "dedicated"
+    );
 
     // Q4
     let transfer = store
         .rows(
             queries::TRANSFER_READY,
-            json!({ "country": "UG", "task": "asr", "max_distance": 6 }),
+            json!({ "country": "UG", "task": "asr", "max_distance": 6, "max_langs": 40 }),
         )
         .unwrap();
     assert_eq!(
@@ -115,7 +153,7 @@ fn queries_answer_the_four_questions() {
     }
 
     let stats = store.rows(queries::STATS, Json::Null).unwrap();
-    assert_eq!(stats[0]["models"], 5);
+    assert_eq!(stats[0]["models"], 6);
     assert_eq!(stats[0]["stubs"], 1);
 }
 
