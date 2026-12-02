@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use anyhow::{bail, Result};
 use atlas::db::{Row, Store};
-use atlas::{build, huggingface, queries, DEFAULT_HF, DEFAULT_STORE};
+use atlas::{build, huggingface, linguameta, queries, DEFAULT_HF, DEFAULT_SPEAKERS, DEFAULT_STORE};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value as Json};
 
@@ -40,6 +40,9 @@ enum Command {
         /// JSONL written by fetch-hf
         #[arg(long)]
         hf: Option<String>,
+        /// Speaker figures TSV written by extract-linguameta
+        #[arg(long)]
+        speakers: Option<String>,
         /// Also load dialect-level languoids (as Languoid nodes, not Language)
         #[arg(long)]
         dialects: bool,
@@ -62,8 +65,25 @@ enum Command {
         #[arg(long)]
         resolve_lineage: bool,
     },
+    /// Turn LinguaMeta's per-language JSON files into the compact TSV that `build --speakers`
+    /// reads (offline; sorted and deterministic)
+    ExtractLinguameta {
+        /// Path to url-nlp/linguameta/data
+        #[arg(long)]
+        from: String,
+        #[arg(long, default_value = DEFAULT_SPEAKERS)]
+        out: String,
+    },
     /// Coverage status of a country's languages for a task
     Gaps {
+        #[arg(long)]
+        country: String,
+        #[arg(long, default_value = "asr")]
+        task: String,
+    },
+    /// Data-ready gaps: languages with no commercially CLEAR targeted model but at least one
+    /// targeted dataset whose licence allows commercial use
+    Ready {
         #[arg(long)]
         country: String,
         #[arg(long, default_value = "asr")]
@@ -109,7 +129,8 @@ enum Command {
     Query { cypher: String },
     /// Look up a language by name, ISO code or glottocode
     Find { q: String },
-    /// Status counts per country and threshold (the tables in docs/findings.md)
+    /// Status counts per country and threshold (the tables in docs/findings.md), with
+    /// speaker sums per status and data-ready counts
     Summary {
         #[arg(long, value_delimiter = ',', default_value = "UG,KE,TZ")]
         countries: Vec<String>,
@@ -128,11 +149,16 @@ fn main() -> Result<()> {
         Command::Build {
             glottolog: g,
             hf,
+            speakers,
             dialects,
         } => {
             let started = Instant::now();
-            let report = build::build(&cli.store, &g, hf.as_deref(), dialects)?;
+            let report =
+                build::build(&cli.store, &g, hf.as_deref(), speakers.as_deref(), dialects)?;
             println!("glottolog: {:?}", report.glottolog);
+            if let Some(s) = &report.speakers {
+                println!("linguameta: {s:?}");
+            }
             if let Some(hf) = &report.huggingface {
                 println!("huggingface: {hf:?}");
                 println!(
@@ -197,6 +223,10 @@ fn main() -> Result<()> {
                 std::process::exit(2);
             }
         }
+        Command::ExtractLinguameta { from, out } => {
+            let r = linguameta::extract(&from, &out)?;
+            println!("wrote {out}: {r:?}");
+        }
         command => query(&cli.store, cli.json, cli.max_langs, &command)?,
     }
     Ok(())
@@ -208,6 +238,11 @@ fn query(store_path: &str, as_json: bool, max_langs: i64, command: &Command) -> 
     let rows = match command {
         Command::Gaps { country, task } => store.rows(
             queries::GAPS,
+            json!({ "country": country.to_uppercase(), "task": task,
+                    "max_langs": max_langs, "speech": speech(task) }),
+        )?,
+        Command::Ready { country, task } => store.rows(
+            queries::DATA_READY,
             json!({ "country": country.to_uppercase(), "task": task,
                     "max_langs": max_langs, "speech": speech(task) }),
         )?,
@@ -272,41 +307,7 @@ fn query(store_path: &str, as_json: bool, max_langs: i64, command: &Command) -> 
             countries,
             thresholds,
             task,
-        } => {
-            let mut out = Vec::new();
-            for country in countries {
-                for &threshold in thresholds {
-                    let rows = store.rows(
-                        queries::GAPS,
-                        json!({ "country": country.trim().to_uppercase(), "task": task,
-                                "max_langs": threshold, "speech": speech(task) }),
-                    )?;
-                    let count =
-                        |status: &str| rows.iter().filter(|r| r["status"] == status).count();
-                    let listed = rows
-                        .iter()
-                        .filter(|r| r["all_models"].as_i64().unwrap_or(0) > 0)
-                        .count();
-                    let mut row = Row::new();
-                    row.insert("country".into(), json!(country.trim().to_uppercase()));
-                    row.insert("max_langs".into(), json!(threshold));
-                    row.insert("languages".into(), json!(rows.len()));
-                    row.insert("listed".into(), json!(listed));
-                    for status in [
-                        "COVERED",
-                        "INCOMPLETE",
-                        "NON_COMMERCIAL_ONLY",
-                        "MULTILINGUAL_ONLY",
-                        "DATA_ONLY",
-                        "NOTHING",
-                    ] {
-                        row.insert(status.to_lowercase(), json!(count(status)));
-                    }
-                    out.push(row);
-                }
-            }
-            out
-        }
+        } => queries::summary(&mut store, countries, thresholds, task)?,
         _ => store.rows(queries::STATS, Json::Null)?,
     };
     if as_json {

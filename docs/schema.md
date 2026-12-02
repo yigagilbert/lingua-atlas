@@ -6,7 +6,7 @@ Give this file to an agent that queries the atlas over MCP.
 
 | Label | Key | Properties |
 |---|---|---|
-| `Languoid` | `glottocode` | `name` (Glottolog primary name), `level` (`family` / `language` / `dialect`), `iso` (ISO 639-3), `macroarea`, `lat`, `lon`, `endangerment`, `family` (top-level family glottocode; the node itself if top-level) |
+| `Languoid` | `glottocode` | `name` (Glottolog primary name), `level` (`family` / `language` / `dialect`), `iso` (ISO 639-3), `macroarea`, `lat`, `lon`, `endangerment`, `family` (top-level family glottocode; the node itself if top-level), `description_level`, `speakers_total`, `speakers_source` |
 | `Language` | | extra label on every `Languoid` with `level = 'language'` |
 | `Country` | `code` (ISO 3166 alpha-2) | `name` |
 | `Model` | `id` (Hugging Face repo id) | `url`, `downloads`, `likes`, `last_modified`, `stub`, `language_count`, `base_verdict`, `chain_issue`, `chain_issue_at` |
@@ -37,6 +37,22 @@ alike.
   blocking issue anywhere in the chain is reported before a nearer unverifiable one.
   Missing when the verdict is `CLEAR`.
 
+- **`description_level`** (Languoids): Glottolog's most extensive description (`med`), one
+  of `long_grammar`, `grammar`, `grammar_sketch`, `phonology_or_text`, `wordlist_or_less`.
+  Missing when Glottolog has no value.
+- **`speakers_total`** and **`speakers_source`** (`Language` only): LinguaMeta's total speaker
+  population and `'LinguaMeta'`. Set only on languages matched to a LinguaMeta record
+  (glottocode first, then ISO 639-3). `speakers_total` can be null when LinguaMeta has
+  per-country figures but no total.
+- **`speakers`** on `SPOKEN_IN` edges: LinguaMeta's figure for that language in that
+  country, or missing. LinguaMeta never adds `SPOKEN_IN` edges; Glottolog decides which
+  languages a country has.
+
+Speaker figures are rounded by order of magnitude by the source, come from mixed sources
+(CLDR, Wikipedia, Google Research), may include second-language speakers, and are missing
+for many languages. Sum `r.speakers` only over languages that have one and report how many
+don't; never substitute `speakers_total` for a missing country figure.
+
 All Hugging Face data is fetched without authentication: the store holds only public
 metadata.
 
@@ -45,7 +61,7 @@ metadata.
 | Pattern | Meaning |
 |---|---|
 | `(:Languoid)-[:CHILD_OF]->(:Languoid)` | parent in the Glottolog classification |
-| `(:Languoid)-[:SPOKEN_IN]->(:Country)` | Glottolog country assignment |
+| `(:Languoid)-[:SPOKEN_IN {speakers}]->(:Country)` | Glottolog country assignment; `speakers` from LinguaMeta when available |
 | `(:Model\|Dataset)-[:COVERS]->(:Language)` | language tags declared on Hugging Face |
 | `(:Model\|Dataset)-[:FOR_TASK]->(:Task)` | pipeline tag or task category |
 | `(:Model\|Dataset)-[:LICENSED_AS]->(:License)` | declared licence (exactly one per artifact) |
@@ -61,3 +77,6 @@ metadata.
 - Sign languages are under family `sign1238`; leave them out of speech-task counts.
 - Never treat `commercial IS NULL` or `stub = true` as permitted. Report it as INCOMPLETE.
 - Hugging Face language tags are self-reported by authors. Say so when it matters.
+- Data-ready: a language with no targeted `CLEAR` model but a targeted dataset
+  (`d.language_count <= 100`) whose `License.commercial = true`. A null licence is never
+  commercial.

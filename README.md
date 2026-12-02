@@ -12,6 +12,10 @@ relationships, not lookups:
    has models to transfer from, and how far apart are they in the family tree?
 3. **Licence inheritance:** a model says Apache-2.0. Do the base models it was built on agree?
 4. **Transfer-ready gaps:** which unserved languages are closest to being served?
+5. **People, not just languages:** how many speakers (by LinguaMeta's figures) sit behind
+   each coverage status?
+6. **Data-ready gaps:** which unserved languages already have a commercially licensed,
+   targeted dataset that a model could be trained on?
 
 Licence inheritance feeds the other three: a model only counts as commercially usable when its
 whole base-model chain is clear.
@@ -43,7 +47,7 @@ the `.rl` extension.)
 
 ```
 (Language)-[:CHILD_OF]->(Subgroup)-[:CHILD_OF]->...->(Family)
-(Language)-[:SPOKEN_IN]->(Country)
+(Language)-[:SPOKEN_IN {speakers}]->(Country)
 (Model|Dataset)-[:COVERS]->(Language)
 (Model|Dataset)-[:FOR_TASK]->(Task)
 (Model|Dataset)-[:LICENSED_AS]->(License {commercial, derivatives, family})
@@ -51,7 +55,9 @@ the `.rl` extension.)
 (Model)-[:TRAINED_ON]->(Dataset)
 ```
 
-Full schema, including computed properties (`language_count`, `base_verdict`):
+Languages also carry `speakers_total` (LinguaMeta) and `description_level` (Glottolog's most
+extensive description). Full schema, including computed properties (`language_count`,
+`base_verdict`):
 [`docs/schema.md`](docs/schema.md). The Cypher behind every command is in
 [`src/queries.rs`](src/queries.rs). Data sources and versions: [`data/SOURCES.md`](data/SOURCES.md).
 
@@ -80,9 +86,10 @@ To type `atlas` instead of `./target/release/atlas`, run `cargo install --path .
 ./target/release/atlas nearest laj --task asr                  # closest relatives of Lango with models
 ./target/release/atlas transfer --country UG --task asr        # gaps ranked by nearest resourced relative
 ./target/release/atlas transfer --country UG --task asr --commercial
+./target/release/atlas ready --country UG --task asr           # data-ready gaps: usable data, no usable model
 ./target/release/atlas lineage Sunbird/asr-mms-salt            # BLOCKED: non-commercial base model
 ./target/release/atlas lineage Sunbird/asr-whisper-large-v3-salt   # INCOMPLETE: a base declares no licence
-./target/release/atlas summary                                 # the status tables in docs/findings.md
+./target/release/atlas summary                                 # status tables, speaker sums, data-ready counts
 ./target/release/atlas query "MATCH (t:Task) RETURN t.name AS task"   # any read-only Cypher
 ```
 
@@ -127,6 +134,19 @@ coverage.
 cross-border ones. For speech tasks (`asr`, `tts`, `speech-to-speech`) sign languages are left
 out.
 
+**Speakers.** `gaps` shows `speakers_in_country` (LinguaMeta's figure for that language in
+that country, or blank), `speakers_total` and `description_level`. `summary` adds
+`with_speaker_figure` and, per status, the sum of `speakers_in_country` over languages that
+have a figure. A missing country figure is left out of sums; the language's total is never
+used in its place.
+
+**Data-ready.** `ready` lists languages with no targeted `CLEAR` model for the task but at
+least one targeted dataset for it (at most `--max-langs` languages) whose licence allows
+commercial use, sorted by speakers in the country, then by number of such datasets. It
+shows the current `gaps` status, up to five dataset IDs (most downloaded first), the count
+of other targeted datasets (non-commercial or unknown licence) and the description level.
+`summary` adds `ready` and `ready_speakers`.
+
 **Transfer.** `transfer` lists languages without a targeted model and ranks each by its
 nearest relative that has one (tree distance through the nearest common ancestor). With
 `--commercial`, a language counts as a gap unless it has a `CLEAR` targeted model, and only
@@ -142,12 +162,14 @@ nearest relative that has one (tree distance through the nearest common ancestor
 | `models <lang>` | `--task` (`asr`) |
 | `nearest <lang>` | `--task` (`asr`), `-k` (10), `--commercial` |
 | `transfer` | `--country` (required), `--task` (`asr`), `--max-distance` (6), `--commercial` |
+| `ready` | `--country` (required), `--task` (`asr`) |
 | `lineage <model-id>` | none |
 | `summary` | `--countries` (`UG,KE,TZ`), `--thresholds` (`10,50,100,200`), `--task` (`asr`) |
 | `find <text>` | none; matches Glottolog primary names, ISO 639-3 codes and glottocodes |
 | `query <cypher>` | none; the store is opened read-only |
 | `stats` | none |
-| `build` | `--glottolog` (required), `--hf`, `--dialects` |
+| `build` | `--glottolog` (required), `--hf`, `--speakers`, `--dialects` |
+| `extract-linguameta` | `--from` (required: `url-nlp/linguameta/data`), `--out` (`data/raw/linguameta.tsv`) |
 | `fetch-hf` | `--countries` (required), `--out` (`data/raw/hf.jsonl`), `--limit` (5000 per tag), `--fresh`, `--resolve-lineage` |
 
 Task names are normalised from Hugging Face pipeline tags: `asr`
@@ -160,11 +182,19 @@ Task names are normalised from Hugging Face pipeline tags: `asr`
 
 ```bash
 git clone --depth 1 --branch v5.4 https://github.com/glottolog/glottolog-cldf ../glottolog-cldf
-./target/release/atlas build --glottolog ../glottolog-cldf/cldf --hf data/raw/hf.jsonl
+./target/release/atlas build --glottolog ../glottolog-cldf/cldf --hf data/raw/hf.jsonl \
+  --speakers data/raw/linguameta.tsv
 ```
 
 That reproduces `data/atlas.rl` offline from the pinned Glottolog release and the committed
-Hugging Face snapshot. Every build starts from an empty store, writes
+Hugging Face and LinguaMeta snapshots. The build prints how many LinguaMeta entries matched
+by glottocode, by ISO code, didn't match or conflicted, and how many country figures had no
+Glottolog `SPOKEN_IN` edge. To regenerate `data/raw/linguameta.tsv` from LinguaMeta itself
+(pinned commit in [`data/SOURCES.md`](data/SOURCES.md)):
+
+```bash
+./target/release/atlas extract-linguameta --from ../url-nlp/linguameta/data --out data/raw/linguameta.tsv
+``` Every build starts from an empty store, writes
 `data/atlas.building.rl`, and replaces `data/atlas.rl` only if it succeeds.
 
 To refresh the Hugging Face snapshot (needs a network; `HF_TOKEN` raises rate limits but
@@ -172,7 +202,8 @@ isn't required, `HF_ENDPOINT` points at a mirror):
 
 ```bash
 ./target/release/atlas fetch-hf --countries UG,KE,TZ,RW,SS,CD --fresh --resolve-lineage
-./target/release/atlas build --glottolog ../glottolog-cldf/cldf --hf data/raw/hf.jsonl
+./target/release/atlas build --glottolog ../glottolog-cldf/cldf --hf data/raw/hf.jsonl \
+  --speakers data/raw/linguameta.tsv
 ```
 
 `fetch-hf` saves after every language. Without `--fresh` it *resumes*: languages finished in
@@ -221,9 +252,11 @@ Verified tools: `read_cypher` (`statement`, optional `parameters` and `timeout_s
 and `get_schema` (optional `sample_size`). No write tool is exposed; a `CREATE` call is
 rejected. Give the agent [`docs/agent.md`](docs/agent.md) and [`docs/schema.md`](docs/schema.md).
 Run `python3 scripts/mcp_smoke.py` for protocol, CLI comparisons and recipe checks; it needs
-only Python's standard library and the built `atlas` binary. The current exact `find laj`
-comparison fails because `find` also returns two name-substring matches; the other three
-requested checks pass. Full results and tool input schemas: [`MCP_REPORT.md`](MCP_REPORT.md).
+only Python's standard library and the built `atlas` binary, and exits 0 when every check
+passes (all do on the committed store). The exact-ISO check runs the same Cypher through MCP
+and `atlas query`; that `find` is a substring lookup is recorded as a note. Relate's MCP
+`read_cypher` refuses statements with `CALL` subqueries, so the atlas queries offered as
+agent recipes avoid them. Tool input schemas: [`MCP_REPORT.md`](MCP_REPORT.md).
 
 ### Tests
 
@@ -231,10 +264,12 @@ requested checks pass. Full results and tool input schemas: [`MCP_REPORT.md`](MC
 cargo test --release
 ```
 
-The tests build stores from a real Glottolog subset and **synthetic** Hugging Face records
-(`example-org/...` IDs) covering licence inheritance, a ten-model derivation chain,
-no-derivatives bases, rebuilds replacing old facts, transfer modes and sign-language
-exclusion. See [`tests/fixtures/README.md`](tests/fixtures/README.md).
+The tests build stores from a real Glottolog subset, real LinguaMeta records for the
+fixture languages, and **synthetic** Hugging Face records (`example-org/...` IDs) covering
+licence inheritance, a ten-model derivation chain, no-derivatives bases, rebuilds replacing
+old facts, transfer modes, sign-language exclusion, speaker matching (glottocode first, ISO
+fallback, no new `SPOKEN_IN` edges), speaker sums that skip missing figures, data-ready
+gaps and description levels. See [`tests/fixtures/README.md`](tests/fixtures/README.md).
 
 ## Project layout
 
@@ -242,7 +277,8 @@ exclusion. See [`tests/fixtures/README.md`](tests/fixtures/README.md).
 |---|---|
 | `src/db.rs` | Opens the store, creates the schema, runs Cypher with JSON parameters |
 | `src/build.rs` | Builds a fresh store and swaps it in |
-| `src/glottolog.rs` | Loads the family tree, ISO codes, countries and endangerment |
+| `src/glottolog.rs` | Loads the family tree, ISO codes, countries, endangerment and description level |
+| `src/linguameta.rs` | Extracts LinguaMeta speaker figures to TSV and loads them |
 | `src/huggingface.rs` | Fetches and normalises Hugging Face metadata, loads it |
 | `src/codes.rs` | Maps HF language tags (ISO 639-1/639-3) to Glottolog |
 | `src/licenses.rs` | Classifies licences: commercial use, derivatives, family |
@@ -264,6 +300,15 @@ exclusion. See [`tests/fixtures/README.md`](tests/fixtures/README.md).
   as languages. Both undercount coverage.
 - **`find` searches primary names only.** Glottolog's name is "Acoli", so `find acholi`
   returns nothing; use `find acoli` or `find ach`.
+- **Speaker figures are approximate and partial.** LinguaMeta rounds them by order of
+  magnitude, draws on mixed sources (CLDR, Wikipedia, Google Research), and some figures
+  appear to count ethnic population or second-language speakers; a few conflict with
+  Glottolog's endangerment status (see `docs/findings.md`). Many languages have no figure
+  for a given country, and Swahili's figures sit on the macrolanguage record, which matches
+  no Glottolog language. Speaker sums are lower bounds over the languages that have one.
+- **Data-ready rests on dataset metadata.** A dataset's licence, task and language tags are
+  self-reported, some "datasets" are benchmark-result repositories, and re-uploads may not
+  carry the original's terms. Share-alike licences still bind.
 - **Coverage is limited to the countries fetched.** The committed snapshot covers Uganda,
   Kenya, Tanzania, Rwanda, South Sudan and the DR Congo.
 
@@ -275,6 +320,10 @@ exclusion. See [`tests/fixtures/README.md`](tests/fixtures/README.md).
   Anthropology.
 - [Hugging Face Hub](https://huggingface.co) public metadata (repo IDs, tags, card metadata).
   No model weights or dataset contents are stored.
+- [LinguaMeta](https://github.com/google-research/url-nlp/tree/main/linguameta) (Google
+  Research), CC-BY-SA-4.0: speaker figures per language and country, extracted to
+  `data/raw/linguameta.tsv`. Ritchie, van Esch, Okonkwo, Vashishth and Drummond,
+  *LinguaMeta: Unified metadata for thousands of languages*, LREC-COLING 2024.
 
 Code: Apache-2.0 (see `LICENSE`).
 

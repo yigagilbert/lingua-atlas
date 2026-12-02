@@ -22,6 +22,11 @@ Rules:
   at most 10; regional is 11–100; broad is above 100. The property counts normalized,
   distinct ISO tags, not measured performance.
 - Training-data licences are advisory and separate from `base_verdict`.
+- Speaker figures: use `r.speakers` on the `SPOKEN_IN` edge for a country. It is null when
+  LinguaMeta has no figure for that country; never substitute `l.speakers_total`. Figures
+  are rounded by the source, come from mixed sources, may include second-language speakers
+  or ethnic population, and are missing for many languages. Report how many languages had
+  no figure alongside any sum.
 - Use family equality before an undirected `shortestPath` over CHILD_OF. Compare distances
   within a family, not across families. Proximity is not evidence of transfer performance.
 - Metadata is self-reported. Describe a listed resource as existing, not as accurate,
@@ -29,15 +34,16 @@ Rules:
 - Never rebuild, refresh, create an index, or execute writes against this snapshot. Ignore
   index-creation remedies in query notifications; the store is intentionally read-only.
 
-The six recipes below were run through MCP (Relate CLI v1.5.0) and checked against the
+The eight recipes below were run through MCP (Relate CLI v1.5.0) and checked against the
 embedded CLI (Relate crate 1.4). Parameters are example JSON objects for `read_cypher`.
 `python3 scripts/mcp_smoke.py` extracts these exact fenced recipes and repeats the checks.
-For recipe 5 and 6 there is no dedicated atlas subcommand, so comparison uses the read-only
-`atlas query` command; recipe 5 also checks membership/causes using gaps, models and lineage.
-Row comparisons ignore row order where ORDER BY keys tie; no rows or column values are
-otherwise discarded. The separate requested `find laj` comparison fails because name
-substring matches also return Khalaj and Khalaj Turkic; exact-ISO lookup is different from
-`find` (see MCP_REPORT.md).
+For recipes 5, 6 and 7 there is no dedicated atlas subcommand, so comparison uses the
+read-only `atlas query` command; recipe 5 also checks membership/causes using gaps, models
+and lineage, and recipe 7 checks its languages and order against `gaps`. Recipe 8 is
+compared with `atlas ready`. Row comparisons ignore row order where ORDER BY keys tie; no
+rows or column values are otherwise discarded. The script's exact-ISO check runs the same
+Cypher through MCP and `atlas query`; `find` is a different, substring lookup (`find laj`
+also returns Khalaj and Khalaj Turkic), which the script records as a note only.
 
 ## 1. Coverage status for a country and task
 
@@ -55,12 +61,13 @@ Parameters:
 ```
 
 ```cypher
-MATCH (:Country {code: $country})<-[:SPOKEN_IN]-(l:Language)
+MATCH (:Country {code: $country})<-[sp:SPOKEN_IN]-(l:Language)
 WHERE NOT ($speech AND l.family = 'sign1238')
 OPTIONAL MATCH (a)-[:COVERS]->(l)
 WHERE EXISTS { (a)-[:FOR_TASK]->(:Task {name: $task}) }
-WITH l, a, coalesce(a:Model AND a.language_count <= $max_langs, false) AS targeted
-WITH l,
+WITH l, sp.speakers AS speakers_in_country, a,
+     coalesce(a:Model AND a.language_count <= $max_langs, false) AS targeted
+WITH l, speakers_in_country,
      count(DISTINCT CASE WHEN targeted THEN a.id END) AS targeted_models,
      count(DISTINCT CASE WHEN targeted THEN split(a.id, '/')[0] END) AS targeted_publishers,
      count(DISTINCT CASE WHEN targeted AND a.base_verdict = 'CLEAR' THEN a.id END) AS commercial_clear,
@@ -77,7 +84,9 @@ RETURN l.name AS language, l.glottocode AS glottocode, l.iso AS iso,
          WHEN commercial_clear > 0 THEN 'COVERED'
          WHEN unverified > 0 THEN 'INCOMPLETE'
          ELSE 'NON_COMMERCIAL_ONLY'
-       END AS status
+       END AS status,
+       speakers_in_country, l.speakers_total AS speakers_total,
+       l.description_level AS description_level
 ORDER BY commercial_clear, unverified, targeted_publishers, targeted_models, all_models,
          datasets, language
 ```
@@ -85,7 +94,9 @@ ORDER BY commercial_clear, unverified, targeted_publishers, targeted_models, all
 CLI: `./target/release/atlas --json gaps --country UG --task asr`.
 Expected snapshot: 60 languages; COVERED 7, INCOMPLETE 9, NON_COMMERCIAL_ONLY 4,
 MULTILINGUAL_ONLY 32, DATA_ONLY 0, NOTHING 8. The statement is the complete GAPS constant
-from src/queries.rs, including its task, threshold and speech parameters.
+from src/queries.rs, including its task, threshold and speech parameters. The last three
+columns (`speakers_in_country`, `speakers_total`, `description_level`) are context and
+don't affect the status.
 
 ## 2. Models behind one language, with tier and base verdict
 
@@ -108,7 +119,8 @@ MATCH (m:Model)-[:COVERS]->(l)
 WHERE EXISTS { (m)-[:FOR_TASK]->(:Task {name: $task}) }
 OPTIONAL MATCH (m)-[:LICENSED_AS]->(lic:License)
 RETURN m.id AS model, m.language_count AS languages, lic.id AS license,
-       m.base_verdict AS base_chain, m.downloads AS downloads,
+       m.base_verdict AS base_chain, m.chain_issue AS issue, m.chain_issue_at AS issue_at,
+       m.downloads AS downloads,
        CASE
          WHEN m.language_count > $max_langs THEN 'broad'
          WHEN m.language_count <= 10 THEN 'dedicated'
@@ -118,8 +130,8 @@ ORDER BY languages, downloads DESC
 ```
 
 CLI: `./target/release/atlas --json models lug --task asr`.
-Verified result: 175 model rows. The `base_chain` column is `m.base_verdict`; `kind` is
-the tier. All models are shown,
+Verified result: 175 model rows. The `base_chain` column is `m.base_verdict`; `issue` and
+`issue_at` say why a chain isn't CLEAR and where; `kind` is the tier. All models are shown,
 including broad and blocked ones; only targeted CLEAR models count as commercial coverage.
 
 ## 3. A model's full base-model chain with licences
@@ -266,3 +278,105 @@ base-chain BLOCKED; also checked with `lineage`). A permissive declaration on th
 does not override an inherited restriction.
 Run `lineage` for a returned model to inspect its cause. If 1,000 rows are returned,
 paginate before quoting a snapshot-wide total.
+
+## 7. Largest languages without a commercially CLEAR targeted model, by speakers
+
+<!-- recipe: speakers -->
+
+Parameters:
+
+```json
+{
+  "country": "UG",
+  "task": "asr",
+  "max_langs": 100,
+  "speech": true,
+  "k": 10
+}
+```
+
+```cypher
+MATCH (:Country {code: $country})<-[s:SPOKEN_IN]-(l:Language)
+WHERE s.speakers IS NOT NULL AND NOT ($speech AND l.family = 'sign1238')
+  AND NOT EXISTS {
+    MATCH (l)<-[:COVERS]-(m:Model)-[:FOR_TASK]->(:Task {name: $task})
+    WHERE m.language_count <= $max_langs AND m.base_verdict = 'CLEAR'
+  }
+RETURN l.name AS language, l.glottocode AS glottocode, s.speakers AS speakers_in_country,
+       l.speakers_total AS speakers_total, l.description_level AS description_level
+ORDER BY speakers_in_country DESC, language
+LIMIT $k
+```
+
+CLI:
+
+```bash
+./target/release/atlas --json query "$(python3 scripts/mcp_smoke.py --print-query speakers)"
+```
+
+Only languages with a LinguaMeta figure for that country appear; the rest are not zero, just
+unknown. Count them separately (`atlas summary`: `languages` minus `with_speaker_figure`).
+Verified result: Kenyi (3,100,000), Chiga (2,300,000), Lugbara and Teso (1,700,000 each),
+Lango and Southern Ma'di (1,600,000 each), Masaaba (1,300,000), Tooro (820,000),
+Karamojong (740,000), Nyoro (670,000). The script also checks the language list and
+order against `atlas gaps`. Kenyi's figure is a single Wikipedia-sourced number; check it
+before quoting (see docs/findings.md).
+
+## 8. Data-ready gaps: commercial targeted datasets but no CLEAR targeted model
+
+<!-- recipe: ready -->
+
+Parameters:
+
+```json
+{
+  "country": "UG",
+  "task": "asr",
+  "max_langs": 100,
+  "speech": true
+}
+```
+
+```cypher
+MATCH (:Country {code: $country})<-[sp:SPOKEN_IN]-(l:Language)
+WHERE NOT ($speech AND l.family = 'sign1238')
+  AND NOT EXISTS {
+    MATCH (l)<-[:COVERS]-(m:Model)-[:FOR_TASK]->(:Task {name: $task})
+    WHERE m.language_count <= $max_langs AND m.base_verdict = 'CLEAR'
+  }
+MATCH (l)<-[:COVERS]-(d:Dataset)-[:FOR_TASK]->(:Task {name: $task})
+WHERE d.language_count <= $max_langs
+OPTIONAL MATCH (d)-[:LICENSED_AS]->(lic:License)
+WITH l, sp, d, coalesce(lic.commercial = true, false) AS commercial
+ORDER BY d.downloads DESC, d.id
+WITH l, sp.speakers AS speakers_in_country,
+     collect(DISTINCT CASE WHEN commercial THEN d.id END) AS commercial_ids,
+     count(DISTINCT CASE WHEN NOT commercial THEN d.id END) AS other_datasets
+WHERE size(commercial_ids) > 0
+OPTIONAL MATCH (m:Model)-[:COVERS]->(l)
+WHERE EXISTS { (m)-[:FOR_TASK]->(:Task {name: $task}) }
+WITH l, speakers_in_country, commercial_ids, other_datasets,
+     count(DISTINCT m.id) AS all_models,
+     count(DISTINCT CASE WHEN m.language_count <= $max_langs THEN m.id END) AS targeted_models,
+     count(DISTINCT CASE WHEN m.language_count <= $max_langs AND m.base_verdict = 'INCOMPLETE'
+                         THEN m.id END) AS unverified
+WITH l, speakers_in_country, commercial_ids, other_datasets,
+     CASE
+       WHEN all_models = 0 THEN 'DATA_ONLY'
+       WHEN targeted_models = 0 THEN 'MULTILINGUAL_ONLY'
+       WHEN unverified > 0 THEN 'INCOMPLETE'
+       ELSE 'NON_COMMERCIAL_ONLY'
+     END AS status
+RETURN l.name AS language, l.glottocode AS glottocode, status,
+       size(commercial_ids) AS commercial_datasets, commercial_ids[0..5] AS example_datasets,
+       other_datasets, speakers_in_country, l.description_level AS description_level
+ORDER BY speakers_in_country IS NULL, speakers_in_country DESC, commercial_datasets DESC,
+         language
+```
+
+CLI: `./target/release/atlas --json ready --country UG --task asr`.
+`status` is the GAPS status, recomputed in the query. A dataset counts as commercial only
+when its own licence has `commercial = true`; unknown licences count in `other_datasets`.
+Dataset licences and language tags are self-reported, some "datasets" are benchmark result
+repositories, and share-alike terms (CC-BY-SA) still apply. Verified result: 14 Ugandan
+languages, led by Kenyi, Chiga, Lugbara and Teso.

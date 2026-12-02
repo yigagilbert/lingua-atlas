@@ -6,17 +6,20 @@ use anyhow::{Context, Result};
 use serde_json::Value as Json;
 
 use crate::db::{Row, Store};
-use crate::{glottolog, huggingface, queries};
+use crate::{glottolog, huggingface, linguameta, queries};
 
 #[derive(Debug)]
 pub struct BuildReport {
     pub glottolog: glottolog::LoadReport,
     pub huggingface: Option<huggingface::LoadReport>,
+    /// LinguaMeta speaker figures, if `--speakers` was given.
+    pub speakers: Option<linguameta::LoadReport>,
     /// Model counts per base-model chain verdict.
     pub verdicts: Vec<Row>,
 }
 
-/// Build a new store at `store_path` from Glottolog and, optionally, a fetch-hf JSONL file.
+/// Build a new store at `store_path` from Glottolog and, optionally, a fetch-hf JSONL file
+/// and a LinguaMeta speaker TSV (written by `extract-linguameta`).
 ///
 /// Every build starts from an empty store: it writes `<name>.building.rl` next to the target
 /// and renames it over the old store only on success, so stale facts never survive a rebuild
@@ -26,6 +29,7 @@ pub fn build(
     store_path: impl AsRef<Path>,
     glottolog_dir: impl AsRef<Path>,
     hf: Option<&str>,
+    speakers: Option<&str>,
     dialects: bool,
 ) -> Result<BuildReport> {
     let target = store_path.as_ref().to_path_buf();
@@ -37,6 +41,10 @@ pub fn build(
         let mut store = Store::open(&tmp, false)?;
         store.init_schema()?;
         let glottolog = glottolog::load(&mut store, glottolog_dir, dialects)?;
+        let speakers = match speakers {
+            Some(path) => Some(linguameta::load(&mut store, &linguameta::read(path)?)?),
+            None => None,
+        };
         let (huggingface, verdicts) = match hf {
             Some(path) => {
                 let loaded = huggingface::load(&mut store, path)?;
@@ -52,6 +60,7 @@ pub fn build(
         BuildReport {
             glottolog,
             huggingface,
+            speakers,
             verdicts,
         }
     };

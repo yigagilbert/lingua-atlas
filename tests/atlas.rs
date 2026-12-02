@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use atlas::codes::{query_tags, to_iso3};
 use atlas::db::{Row, Store};
 use atlas::licenses::classify;
-use atlas::{build, glottolog, huggingface, queries};
+use atlas::{build, glottolog, huggingface, linguameta, queries};
 use serde_json::{json, Value as Json};
 
 fn fixtures() -> PathBuf {
@@ -27,9 +27,54 @@ fn model(id: &str, license: &str, langs: &[&str], extra_tags: &[&str]) -> Json {
     }})
 }
 
-/// Synthetic records added on top of the JSON fixture to exercise licence inheritance.
+fn dataset(id: &str, license: &str, langs: &[String], task: &str) -> Json {
+    json!({ "kind": "dataset", "queried": null, "info": {
+        "id": id,
+        "tags": [format!("task_categories:{task}"), format!("license:{license}")],
+        "cardData": { "language": langs, "license": license },
+        "downloads": 1, "likes": 0, "lastModified": "2026-11-01T00:00:00"
+    }})
+}
+
+/// Language tags of the synthetic 120-language model, plus `extra`.
+fn broad_langs(extra: &str) -> Vec<String> {
+    let raw: Vec<Json> = serde_json::from_str(
+        &std::fs::read_to_string(fixtures().join("hf_api_sample.json")).unwrap(),
+    )
+    .unwrap();
+    let massive = raw
+        .iter()
+        .find(|r| r["info"]["id"] == "example-org/massive-asr-120")
+        .unwrap();
+    let mut langs: Vec<String> = massive["info"]["cardData"]["language"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l.as_str().map(String::from))
+        .filter(|l| l != "ach" && l != "laj" && l != "lg")
+        .collect();
+    langs.push(extra.to_string());
+    langs
+}
+
+/// Synthetic records added on top of the JSON fixture to exercise licence inheritance and
+/// data-ready gaps.
 fn extra_records() -> Vec<Json> {
     let mut out = vec![
+        // Lango: only a non-commercial targeted ASR dataset (not data-ready).
+        dataset(
+            "example-org/laj-nc-speech",
+            "cc-by-nc-4.0",
+            &["laj".to_string()],
+            "automatic-speech-recognition",
+        ),
+        // Acoli: a commercial ASR dataset, but broad (not data-ready at the default threshold).
+        dataset(
+            "example-org/broad-speech-120",
+            "cc-by-4.0",
+            &broad_langs("ach"),
+            "automatic-speech-recognition",
+        ),
         // Own licence permissive, base model non-commercial: must not count as commercial.
         model(
             "example-org/asr-ach-on-nc-base",
@@ -89,18 +134,41 @@ fn write_jsonl(path: &PathBuf, records: &[Json]) {
 
 /// Build a store the same way `atlas build` does.
 fn build_store(name: &str) -> Store {
+    build_store_with(name, None).1
+}
+
+/// Build with an optional LinguaMeta speaker TSV; also returns the build report.
+fn build_store_with(name: &str, speakers: Option<&PathBuf>) -> (build::BuildReport, Store) {
     let dir = temp_dir(name);
     let jsonl = dir.join("hf.jsonl");
     write_jsonl(&jsonl, &records());
     let store = dir.join("atlas.rl");
-    build::build(
+    let report = build::build(
         &store,
         fixtures().join("glottolog_mini"),
         Some(jsonl.to_str().unwrap()),
+        speakers.map(|p| p.to_str().unwrap()),
         false,
     )
     .unwrap();
-    Store::open(&store, true).unwrap()
+    (report, Store::open(&store, true).unwrap())
+}
+
+/// Extract the real LinguaMeta fixture (CC-BY-SA-4.0) to a TSV, as `extract-linguameta` does.
+fn linguameta_tsv(name: &str) -> (linguameta::ExtractReport, PathBuf) {
+    let out = temp_dir(name).join("linguameta.tsv");
+    let report = linguameta::extract(fixtures().join("linguameta"), &out).unwrap();
+    (report, out)
+}
+
+fn spoken_in_edges(store: &mut Store) -> Vec<Row> {
+    store
+        .rows(
+            "MATCH (l:Language)-[:SPOKEN_IN]->(c:Country)
+             RETURN l.glottocode AS l, c.code AS c ORDER BY l, c",
+            Json::Null,
+        )
+        .unwrap()
 }
 
 fn by<'a>(rows: &'a [Row], key: &str, value: &str) -> &'a Row {
@@ -397,6 +465,7 @@ fn rebuild_replaces_old_facts() {
         &store_path,
         fixtures().join("glottolog_mini"),
         jsonl.to_str(),
+        None,
         false,
     )
     .unwrap();
@@ -413,6 +482,7 @@ fn rebuild_replaces_old_facts() {
         &store_path,
         fixtures().join("glottolog_mini"),
         jsonl.to_str(),
+        None,
         false,
     )
     .unwrap();
@@ -453,4 +523,263 @@ fn json_output_converts_nodes() {
         .as_array()
         .unwrap()
         .contains(&json!("Language")));
+}
+
+#[test]
+fn description_level_from_glottolog_med() {
+    let mut store = build_store("med");
+    let g = gaps(&mut store, 100, true, "asr");
+    assert_eq!(
+        by(&g, "language", "Nyankole")["description_level"],
+        "grammar"
+    );
+    assert_eq!(
+        by(&g, "language", "Ganda")["description_level"],
+        "long_grammar"
+    );
+}
+
+#[test]
+fn linguameta_extract_is_sorted_and_skips_languages_without_figures() {
+    let (report, tsv) = linguameta_tsv("lm-extract");
+    // swh.json has no figures at all; the other six are written.
+    assert_eq!((report.files, report.languages), (7, 6));
+    assert_eq!(report.without_figures, 1);
+    let text = std::fs::read_to_string(&tsv).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "bcp_47\tglottocode\tiso_639_3\ttotal_population\tcountry\tspeakers"
+    );
+    assert!(lines.contains(&"lg\tgand1255\tlug\t5600000\tug\t5600000"));
+    // Swahili macrolanguage: Latin and Arabic script rows for TZ collapse to one.
+    assert_eq!(lines.iter().filter(|l| l.starts_with("sw\t")).count(), 4);
+    let mut sorted = lines[1..].to_vec();
+    sorted.sort();
+    assert_eq!(sorted, lines[1..].to_vec());
+    let (_, again) = linguameta_tsv("lm-extract-2");
+    assert_eq!(text, std::fs::read_to_string(again).unwrap());
+}
+
+#[test]
+fn speakers_on_languages_and_existing_edges_only() {
+    let (_, tsv) = linguameta_tsv("lm-load-tsv");
+    let (report, mut store) = build_store_with("lm-load", Some(&tsv));
+    let s = report.speakers.unwrap();
+    // ach, laj, lg, luo, nyn by glottocode; the Swahili macrolanguage (swa, no glottocode)
+    // matches no Glottolog language.
+    assert_eq!(
+        (
+            s.entries,
+            s.matched_by_glottocode,
+            s.matched_by_iso,
+            s.unmatched
+        ),
+        (6, 5, 0, 1)
+    );
+    assert_eq!(s.examples["unmatched"], vec!["sw"]);
+
+    let lang = |store: &mut Store, g: &str| {
+        store
+            .rows(
+                "MATCH (l:Language {glottocode: $g})
+                 RETURN l.speakers_total AS total, l.speakers_source AS source",
+                json!({ "g": g }),
+            )
+            .unwrap()
+            .remove(0)
+    };
+    let ganda = lang(&mut store, "gand1255");
+    assert_eq!(
+        (ganda["total"].clone(), ganda["source"].clone()),
+        (json!(5600000), json!("LinguaMeta"))
+    );
+    assert!(lang(&mut store, "swah1253")["total"].is_null());
+
+    let edge = |store: &mut Store, g: &str, c: &str| {
+        store
+            .rows(
+                "MATCH (:Language {glottocode: $g})-[s:SPOKEN_IN]->(:Country {code: $c})
+                 RETURN s.speakers AS n",
+                json!({ "g": g, "c": c }),
+            )
+            .unwrap()
+            .remove(0)["n"]
+            .clone()
+    };
+    assert_eq!(edge(&mut store, "luok1236", "KE"), json!(5200000));
+    assert!(
+        edge(&mut store, "luok1236", "TZ").is_null(),
+        "no TZ figure in LinguaMeta"
+    );
+    assert_eq!(edge(&mut store, "acol1236", "UG"), json!(1600000));
+
+    // Glottolog stays the denominator: same SPOKEN_IN edges with and without speakers.
+    let (_, mut plain) = build_store_with("lm-plain", None);
+    assert_eq!(spoken_in_edges(&mut store), spoken_in_edges(&mut plain));
+
+    let g = gaps(&mut store, 100, true, "asr");
+    let ganda = by(&g, "language", "Ganda");
+    assert_eq!(ganda["speakers_in_country"], 5600000);
+    assert_eq!(ganda["speakers_total"], 5600000);
+    assert!(by(&g, "language", "Swahili")["speakers_in_country"].is_null());
+}
+
+#[test]
+fn summary_speaker_sums_skip_missing_figures() {
+    let (_, tsv) = linguameta_tsv("lm-summary-tsv");
+    let (_, mut store) = build_store_with("lm-summary", Some(&tsv));
+    let rows = queries::summary(
+        &mut store,
+        &["UG".to_string(), "TZ".to_string()],
+        &[100],
+        "asr",
+    )
+    .unwrap();
+    let ug = &rows[0];
+    // UG (sign language excluded): Acoli, Lango, Ganda, Nyankole have figures; Swahili doesn't.
+    assert_eq!(ug["languages"], 5);
+    assert_eq!(ug["with_speaker_figure"], 4);
+    // COVERED is Ganda (5.6M) and Swahili (no figure): Swahili adds nothing, and its
+    // LinguaMeta total isn't substituted.
+    assert_eq!(ug["covered"], 2);
+    assert_eq!(ug["covered_speakers"], 5600000);
+    assert_eq!(ug["data_only_speakers"], 2700000);
+    assert_eq!(ug["non_commercial_only_speakers"], 1600000);
+    assert_eq!(ug["multilingual_only_speakers"], 1600000);
+    assert_eq!(ug["ready"], 1);
+    assert_eq!(ug["ready_speakers"], 2700000);
+    // TZ: Luo, Nyankole and Swahili have Glottolog edges but no TZ figure.
+    let tz = &rows[1];
+    assert_eq!(tz["with_speaker_figure"], 0);
+    assert_eq!(tz["covered_speakers"], 0);
+}
+
+#[test]
+fn linguameta_matching_glottocode_first_then_iso() {
+    // Synthetic entries (not LinguaMeta data) to exercise every matching branch.
+    let dir = temp_dir("lm-match");
+    let tsv = dir.join("speakers.tsv");
+    std::fs::write(
+        &tsv,
+        [
+            "bcp_47\tglottocode\tiso_639_3\ttotal_population\tcountry\tspeakers",
+            // Glottocode says Acoli, ISO says Lango: glottocode wins.
+            "x1\tacol1236\tlaj\t10\tug\t10",
+            // No glottocode: ISO fallback to Luo; Luo has no UG edge in Glottolog.
+            "x2\t\tluo\t20\tke\t20",
+            "x2\t\tluo\t20\tug\t5",
+            // Unknown glottocode: ISO fallback to Nyankole.
+            "x3\tzzzz9999\tnyn\t30\tug\t30",
+            // ISO matches Acoli, which already has a glottocode match: left out.
+            "x4\t\tach\t40\tug\t40",
+            // Two glottocode matches for Ganda: both left out.
+            "x5\tgand1255\t\t50\tug\t50",
+            "x6\tgand1255\t\t60\tug\t60",
+            // Matches nothing.
+            "x7\t\tqqq\t70\t\t",
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let (report, mut store) = build_store_with("lm-match-store", Some(&tsv));
+    let s = report.speakers.unwrap();
+    assert_eq!(s.matched_by_glottocode, 1);
+    assert_eq!(s.matched_by_iso, 2);
+    assert_eq!(s.code_disagreements, 1);
+    assert_eq!(s.superseded_by_glottocode, 1);
+    assert_eq!(s.conflicting, 2);
+    assert_eq!(s.unmatched, 1);
+    assert_eq!(s.country_figures_without_edge, 1);
+
+    let totals: Vec<Row> = store
+        .rows(
+            "MATCH (l:Language) WHERE l.speakers_total IS NOT NULL
+             RETURN l.glottocode AS g, l.speakers_total AS n ORDER BY g",
+            Json::Null,
+        )
+        .unwrap();
+    assert_eq!(
+        totals,
+        vec![
+            json!({ "g": "acol1236", "n": 10 })
+                .as_object()
+                .unwrap()
+                .clone(),
+            json!({ "g": "luok1236", "n": 20 })
+                .as_object()
+                .unwrap()
+                .clone(),
+            json!({ "g": "nyan1307", "n": 30 })
+                .as_object()
+                .unwrap()
+                .clone(),
+        ]
+    );
+    let luo_ug = store
+        .rows(
+            "MATCH (:Language {glottocode: 'luok1236'})-[r:SPOKEN_IN]->(:Country {code: 'UG'})
+             RETURN count(r) AS n",
+            Json::Null,
+        )
+        .unwrap();
+    assert_eq!(
+        luo_ug[0]["n"], 0,
+        "no SPOKEN_IN edge created from LinguaMeta"
+    );
+}
+
+#[test]
+fn data_ready_gaps() {
+    let mut store = build_store("ready");
+    let ready = |store: &mut Store, max_langs: i64| {
+        store
+            .rows(
+                queries::DATA_READY,
+                json!({ "country": "UG", "task": "asr", "max_langs": max_langs, "speech": true }),
+            )
+            .unwrap()
+    };
+    let rows = ready(&mut store, 100);
+    let names: Vec<&str> = rows.iter().filter_map(|r| r["language"].as_str()).collect();
+    // Nyankole: commercial targeted dataset, no models.
+    // Lango: only a non-commercial dataset. Ganda: has a CLEAR model. Acoli: only a broad
+    // commercial dataset.
+    assert_eq!(names, vec!["Nyankole"]);
+    let nyn = &rows[0];
+    assert_eq!(nyn["status"], "DATA_ONLY");
+    assert_eq!(nyn["commercial_datasets"], 1);
+    assert_eq!(nyn["example_datasets"], json!(["example-org/nyn-speech"]));
+    assert_eq!(nyn["other_datasets"], 0);
+    assert_eq!(nyn["description_level"], "grammar");
+
+    let size = |store: &mut Store, label: &str, id: &str| {
+        store
+            .rows(
+                &format!("MATCH (a:{label} {{id: $id}}) RETURN a.language_count AS n"),
+                json!({ "id": id }),
+            )
+            .unwrap()[0]["n"]
+            .as_i64()
+            .unwrap()
+    };
+    let dataset_size = size(&mut store, "Dataset", "example-org/broad-speech-120");
+    let model_size = size(&mut store, "Model", "example-org/massive-asr-120");
+    assert!(dataset_size > 100, "fixture dataset must be broad");
+    assert!(dataset_size < model_size);
+
+    // At a threshold that admits the broad dataset but not the 120-language model, the
+    // dataset counts and Acoli becomes data-ready.
+    let loose = ready(&mut store, dataset_size);
+    let acoli = by(&loose, "language", "Acoli");
+    assert_eq!(
+        acoli["example_datasets"],
+        json!(["example-org/broad-speech-120"])
+    );
+    // The status matches gaps at the same threshold.
+    let g = gaps(&mut store, dataset_size, true, "asr");
+    for r in &loose {
+        let lang = r["language"].as_str().unwrap();
+        assert_eq!(r["status"], by(&g, "language", lang)["status"], "{lang}");
+    }
 }

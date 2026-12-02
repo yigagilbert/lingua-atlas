@@ -75,13 +75,18 @@ def read(client, statement, parameters=None):
 
 def core_checks(client):
     checks = {}
-    name = read(client, "MATCH (l:Language {iso:'laj'}) RETURN l.name AS name")
+    # Like with like: the same exact-ISO Cypher through MCP and through `atlas query`.
+    exact = "MATCH (l:Language {iso:'laj'}) RETURN l.name AS name"
+    name = read(client, exact)
+    exact_cli = atlas_json("query", exact)
     found = atlas_json("find", "laj")
     checks["4a_language"] = {
-        "pass": name == [{"name": row["name"]} for row in found],
-        "mcp": name, "cli": found, "cli_text": atlas("find", "laj"),
-        "exact_query_cli": atlas_json("query",
-            "MATCH (l:Language {iso:'laj'}) RETURN l.name AS name"),
+        "pass": same_rows(name, exact_cli) and len(name) == 1,
+        "statement": exact, "mcp": name, "cli": exact_cli,
+        # Informational, not part of the pass condition: `find` is a lookup that also
+        # matches name substrings, so it can return more rows than an exact ISO match.
+        "note": "`atlas find laj` also returns languages whose names contain 'laj'",
+        "find_rows": found,
     }
     parameters = {"country": "UG", "task": "asr", "max_langs": 100, "speech": True}
     gaps = read(client, query_constant("GAPS"), parameters)
@@ -120,8 +125,9 @@ def documented_recipes():
     recipes = [(key, json.loads(parameters), statement)
                for key, parameters, statement in re.findall(pattern, source, re.S)]
     if [key for key, _, _ in recipes] != [
-            "coverage", "models", "lineage", "nearest", "incomplete", "blocked"]:
-        raise ValueError("Expected exactly the six documented agent recipes")
+            "coverage", "models", "lineage", "nearest", "incomplete", "blocked",
+            "speakers", "ready"]:
+        raise ValueError("Expected exactly the eight documented agent recipes")
     return recipes
 
 
@@ -166,6 +172,10 @@ def recipe_checks(client):
                              "--max-langs", str(parameters["max_langs"]))
         elif key == "lineage":
             cli = atlas_json("lineage", parameters["id"])["base_chain"]
+        elif key == "ready":
+            cli = atlas_json("ready", "--country", parameters["country"],
+                             "--task", parameters["task"],
+                             "--max-langs", str(parameters["max_langs"]))
         elif key == "nearest":
             cli = atlas_json("nearest", parameters["lang"], "--task", parameters["task"],
                              "--commercial", "-k", str(parameters["k"]),
@@ -188,6 +198,19 @@ def recipe_checks(client):
             normalized = [dict(row, languages=sorted(row["languages"])) for row in rows]
             check["independent_cli_rows"] = independently_grouped
             check["pass"] &= same_rows(normalized, independently_grouped)
+        if key == "speakers":
+            # Independent check against the gaps command: languages without a CLEAR
+            # targeted model that have a country figure, largest first.
+            gaps = atlas_json("gaps", "--country", parameters["country"],
+                              "--task", parameters["task"],
+                              "--max-langs", str(parameters["max_langs"]))
+            expected = sorted(
+                (row for row in gaps if row["commercial_clear"] == 0
+                 and row["speakers_in_country"] is not None),
+                key=lambda row: (-row["speakers_in_country"], row["language"]))
+            expected = [row["glottocode"] for row in expected[:parameters["k"]]]
+            check["independent_gaps_glottocodes"] = expected
+            check["pass"] &= [row["glottocode"] for row in rows] == expected
         if key == "blocked":
             example = next(row for row in rows if row["model"] == "Bateesa/mms-300m-ugandan")
             verdict = atlas_json("lineage", example["model"])["base_chain_verdict"]

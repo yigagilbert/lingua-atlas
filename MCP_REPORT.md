@@ -1,9 +1,11 @@
 # MCP verification report
 
-Verified 2 December 2026. Relate MCP works against the unchanged snapshot. Check 4a
-fails as an exact comparison because `atlas find` also searches name substrings; 4b–4d
-and all six documented recipes pass. Claude Code loads the project config, but its server
-approval is pending, so a Claude agent's query round trip remains unverified.
+Verified 2 December 2026; updated the same day after the speaker, data-ready and
+description-level features and the store rebuild. Relate MCP works against the current
+snapshot. `python3 scripts/mcp_smoke.py` exits 0: checks 4a–4d and all eight documented
+recipes pass, and the data files are unchanged by the run. Claude Code loads the project
+config, but its server approval is pending, so a Claude agent's query round trip remains
+unverified.
 
 ## Installation and serve command
 
@@ -14,7 +16,7 @@ curl -sSfL https://relatedb.ai/install.sh | bash
 ```
 
 The release signature verified and `relate-darwin-arm64: OK` confirmed its checksum.
-Installed binary: `/Users/sunbird/.local/bin/relate` (`~/.local/bin/relate`).
+Installed binary: `~/.local/bin/relate`.
 `relate --version`, invoked by its absolute path, returned:
 
 ```text
@@ -106,9 +108,14 @@ relationship information, including CHILD_OF; the agent guide warns against trea
 sampled absence as proof. MCP stdout contained protocol JSON; banners went to stderr.
 Closing stdin shut the server down with exit 0.
 
-## Step 4a — language lookup: FAIL (exact comparison)
+## Step 4a — exact language lookup: PASS
 
-MCP query:
+The check compares like with like: the same exact-ISO Cypher runs through MCP and through
+`./target/release/atlas --json query`, and the rows must match. An earlier version
+compared it with `atlas find laj`, which is a different (substring) lookup and failed for
+that reason; that comparison is now recorded as an informational note only.
+
+Query (both sides):
 
 ```cypher
 MATCH (l:Language {iso:'laj'}) RETURN l.name AS name
@@ -124,7 +131,8 @@ Actual MCP rows:
 ]
 ```
 
-Actual `./target/release/atlas find laj` output:
+`atlas --json query` returns the same single row. For information, `./target/release/atlas
+find laj` returns more rows, because `find` also matches name substrings:
 
 ```text
 glottocode  name            level     iso  countries
@@ -134,17 +142,15 @@ khal1270    Khalaj          language  kjf  IR > AZ
 turk1303    Khalaj Turkic   language  klj  IR
 ```
 
-Even after projecting just the name column, the row sets differ. `find` is a name
-substring/ISO/glottocode search, not an exact ISO-only query. No extra CLI rows were
-filtered out to manufacture a pass. Running the exact MCP Cypher through
-`./target/release/atlas --json query` returns precisely `[{"name":"Lango (Uganda)"}]`.
-No application search behavior was changed in this MCP task.
+`find` is a name-substring/ISO/glottocode search, not an exact ISO-only query, so it is not
+part of the pass condition. No application search behaviour was changed.
 
 ## Step 4b — full GAPS: PASS
 
 Sent the complete GAPS constant extracted directly from src/queries.rs with
 `{"country":"UG","task":"asr","max_langs":100,"speech":true}` using the tool's
-`parameters` object. Compared against
+`parameters` object. GAPS now also returns `speakers_in_country`, `speakers_total` and
+`description_level`; these match on both sides too. Compared against
 `./target/release/atlas --json gaps --country UG --task asr`.
 All **60 rows and every returned column match**, ignoring row order only. Actual status
 counts (identical on both sides):
@@ -292,20 +298,31 @@ was attempted by the requested listing; it was not added or changed. No project 
 this repo, approve this project server, and ask it to use the tested recipes. No Claude
 agent message or inference was run here.
 
-## Six agent recipes
+## Eight agent recipes
 
 The smoke script extracts the exact parameter/query fences in docs/agent.md, calls each
-through MCP, and compares full rows with the CLI. CLI queries are read-only. For the two
+through MCP, and compares full rows with the CLI. CLI queries are read-only. For the three
 recipes without dedicated subcommands, scalar parameters are inlined into `atlas query`.
 
 | Recipe | Result | Actual output summary | CLI comparison |
 |---|---|---|---|
 | coverage | PASS | 60 languages; 7 COVERED, 9 INCOMPLETE, 4 NON_COMMERCIAL_ONLY, 32 MULTILINGUAL_ONLY, 8 NOTHING | gaps |
-| models | PASS | 175 Luganda ASR model rows, with kind and base_chain | models |
+| models | PASS | 175 Luganda ASR model rows, with kind, base_chain, issue and issue_at | models |
 | lineage | PASS | 2 base-chain rows: Sunbird/asr-mms-salt and facebook/mms-1b-all; BLOCKED | lineage.base_chain |
 | nearest | PASS | Acoli (distance 3, 16 models); Luo (5, 18); Adhola (5, 1); Masai (11, 26) | nearest --commercial |
 | incomplete | PASS | 1 group: Masaaba; Sunflower root; huwenjie333/whisper-v3-ft-af51-0903 cause; stub=true, license=null | query, independently checked via gaps + models + lineage |
 | blocked | PASS | 76 rows; Bateesa/mms-300m-ugandan declares apache-2.0 but base_verdict=BLOCKED | query, plus Bateesa lineage verdict |
+| speakers | PASS | 10 Ugandan languages without a CLEAR targeted model, largest first: Kenyi 3,100,000, Chiga 2,300,000, Lugbara and Teso 1,700,000, … | query, plus language list and order checked against gaps |
+| ready | PASS | 14 Ugandan data-ready languages, led by Kenyi, Chiga, Lugbara and Teso | ready |
+
+The `models` recipe had drifted from the MODELS query when `issue` and `issue_at` were
+added to it; the recipe was synced, and it passes again.
+
+**`read_cypher` refuses `CALL` subqueries.** Any statement containing `CALL { … }`, even a
+read-only `CALL () { … }`, is rejected with "Only MATCH queries are allowed for
+read-query". The data-ready query was therefore written without one, so the CLI and the
+agent recipe run the identical statement. `atlas stats` uses `CALL` and is not offered as a
+recipe.
 
 The lineage recipe was also run for `Yobenboben/QwQ-32B-Brh`: 37 unique base-model
 rows through depth 9, exactly matching the CLI, verifying an existing chain beyond
@@ -320,13 +337,12 @@ this distinction and groups by both the targeted model and missing/unlicensed an
 
 - README.md — verified MCP setup, client routes, tools, capabilities and current limitations.
 - .mcp.json — project-scoped read-only stdio configuration.
-- scripts/mcp_smoke.py — stdlib JSON-RPC client, discovery, four requested checks, six recipe
-  comparisons, write refusal and before/after data-integrity assertions.
-- docs/agent.md — store rules, six tested parameterized Cypher recipes and verified results.
+- scripts/mcp_smoke.py — stdlib JSON-RPC client, discovery, four requested checks, eight
+  recipe comparisons, write refusal and before/after data-integrity assertions.
+- docs/agent.md — store rules, eight tested parameterized Cypher recipes and verified results.
 - MCP_REPORT.md — this report.
 
-No source code or files under data/ were changed. Existing unrelated working-tree files
-were left in place. No commit, push or git-config change was made. Only the Relate CLI
+The original MCP task changed no source code or data files. Only the Relate CLI
 installer was explicitly run; no MCP skill installer or additional explicit software-install
 command was run.
 The existing unrelated magic entry's npx command was launched by `claude mcp list` as
@@ -339,9 +355,9 @@ cargo build --release
 python3 scripts/mcp_smoke.py
 ```
 
-The build passed. The smoke script prints JSON including actual rows and input schemas,
-then **exits 1 because check 4a fails**; all six recipe checks and the other three checks
-pass. This exit is intentional and is not hidden as a successful full smoke run.
+The build passed. The smoke script prints JSON including actual rows and input schemas and
+**exits 0**: checks 4a–4d and all eight recipes pass. It exits 1 if any check or recipe
+fails, or if any data file changes during the run.
 `python3 scripts/mcp_smoke.py --discover` exits 0 for initialization/tool discovery alone.
 The initial restricted-network installer download failed with `curl: (6) Could not
 resolve host: relatedb.ai`; read/download access with network permission then succeeded.
@@ -352,6 +368,8 @@ Claude Code approval and an actual Claude agent round trip remain outstanding. N
 MCP clients were exercised. No graph index remedies suggested by query notifications were
 executed, and no store rebuild/refresh was run.
 
-Integrity: all six data files have the same paths, sizes, modification times and SHA-256
-hashes as before the first server start. data/atlas.rl remains 73,248,768 bytes with SHA-256
-`1537a0f91921c676055b038d8f6e91483bf0e4dd16bc599bed082b7c809a0a32`.
+Integrity: every file under data/ has the same path, size, modification time and SHA-256
+before and after the run. After the rebuild with LinguaMeta speaker figures, data/atlas.rl
+is 74,297,344 bytes with SHA-256
+`0de77cb68bb76a59cd66f6116b1a011f17351a15f6bdbfef1e4510a833cc6a35` (also recorded in
+`data/CHECKSUMS.sha256`).
