@@ -184,8 +184,27 @@ again to retry.
 
 ### Use it from an agent (MCP)
 
-Relate's CLI can serve the store to MCP clients. Install it
-(`curl -sSfL https://relatedb.ai/install.sh | bash`), then add:
+Install the [official Relate CLI](https://relatedb.ai) (verified here with **v1.5.0**):
+
+```bash
+curl -sSfL https://relatedb.ai/install.sh | bash
+export PATH="$HOME/.local/bin:$PATH"
+relate --version
+relate serve --mcp stdio --database ./data/atlas.rl --read-only
+```
+
+Run from the repo root. The MCP client normally starts that foreground stdio command for
+itself; no separate server process is needed. The store stays read-only. The installer
+places the binary at `~/.local/bin/relate`; the PATH export affects this shell only.
+
+**Claude Code:** the checked-in [`.mcp.json`](.mcp.json) uses that install location and the
+relative store path. Run `claude mcp list` from this directory, then start `claude` and approve
+this project's server when prompted. The config was loaded here; Claude reported **Pending
+approval**, so a Claude session's query round trip has not been verified.
+
+**Other MCP clients:** add the following, with the repo root as the server's working
+directory. Use the absolute binary/store paths if the client does not inherit that PATH or
+working directory.
 
 ```json
 {
@@ -198,8 +217,13 @@ Relate's CLI can serve the store to MCP clients. Install it
 }
 ```
 
-Give the agent [`docs/schema.md`](docs/schema.md) as context. This uses Relate's own server;
-it isn't part of the `atlas` binary.
+Verified tools: `read_cypher` (`statement`, optional `parameters` and `timeout_seconds`)
+and `get_schema` (optional `sample_size`). No write tool is exposed; a `CREATE` call is
+rejected. Give the agent [`docs/agent.md`](docs/agent.md) and [`docs/schema.md`](docs/schema.md).
+Run `python3 scripts/mcp_smoke.py` for protocol, CLI comparisons and recipe checks; it needs
+only Python's standard library and the built `atlas` binary. The current exact `find laj`
+comparison fails because `find` also returns two name-substring matches; the other three
+requested checks pass. Full results and tool input schemas: [`MCP_REPORT.md`](MCP_REPORT.md).
 
 ### Tests
 
@@ -259,8 +283,9 @@ Code: Apache-2.0 (see `LICENSE`).
 - **Relate capabilities:** embedded Rust API (`relate` crate), single-file store, read-only
   opens, uniqueness constraints and indexes, batched `UNWIND` writes with JSON parameters,
   unbounded variable-length traversal (`*0..`) with aggregation, `shortestPath`, `EXISTS`
-  and `CALL` subqueries, list predicates (`any`). MCP access is through Relate's own CLI
-  (`relate serve`).
+  and `CALL` subqueries, list predicates (`any`). MCP stdio access was tested through
+  Relate CLI v1.5.0 with a read-only store (`read_cypher`, `get_schema`); Claude Code config
+  loading was checked, with client approval still pending.
 - **Third-party crates:** `clap`, `csv`, `isolang`, `rust_iso3166`, `serde_json`, `ureq`,
   `anyhow`.
 - **AI tools:** Claude (Anthropic) was used as a coding and research assistant: it proposed
