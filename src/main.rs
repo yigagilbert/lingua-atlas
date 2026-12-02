@@ -21,8 +21,9 @@ struct Cli {
     /// Print JSON instead of a table
     #[arg(long, global = true)]
     json: bool,
-    /// A model counts as dedicated coverage only if its card lists at most this many languages
-    #[arg(long, global = true, default_value_t = 40)]
+    /// A model counts as coverage only if its card lists at most this many languages
+    /// (dedicated <= 10, regional up to this value; anything broader is "broad")
+    #[arg(long, global = true, default_value_t = 100)]
     max_langs: i64,
     #[command(subcommand)]
     command: Command,
@@ -86,7 +87,7 @@ enum Command {
     },
     /// Base models, training data and licenses behind a model, with a commercial-use verdict
     Lineage { model: String },
-    /// Models covering one language for a task, dedicated first, with how many languages each lists
+    /// Models covering one language for a task, narrowest first, with how many languages each lists
     Models {
         /// Glottocode or ISO 639-3 code
         lang: String,

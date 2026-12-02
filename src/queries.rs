@@ -17,36 +17,38 @@ LIMIT 15
 
 /// Q1. Coverage status of a country's languages for a task.
 ///
-/// Only *dedicated* models count as coverage: models whose card lists at most `$max_langs`
-/// languages. A model that lists 1,000 languages is recorded but doesn't make a language
-/// COVERED; a language with only such models is MULTILINGUAL_ONLY.
+/// Only *targeted* models count as coverage: models whose card lists at most `$max_langs`
+/// languages (dedicated or regional). A model listing 1,000+ languages is recorded but doesn't
+/// make a language COVERED; a language with only such models is MULTILINGUAL_ONLY.
+/// Publishers (the HF namespace) are counted too, so one author's experiment sweep reads as one.
 pub const GAPS: &str = r#"
 MATCH (:Country {code: $country})<-[:SPOKEN_IN]-(l:Language)
 OPTIONAL MATCH (a)-[:COVERS]->(l)
 WHERE EXISTS { (a)-[:FOR_TASK]->(:Task {name: $task}) }
 OPTIONAL MATCH (a)-[:LICENSED_AS]->(lic:License)
-WITH l, a, lic, coalesce(a:Model AND a.language_count <= $max_langs, false) AS dedicated
+WITH l, a, lic, coalesce(a:Model AND a.language_count <= $max_langs, false) AS targeted
 WITH l,
+     count(DISTINCT CASE WHEN targeted THEN a.id END) AS targeted_models,
+     count(DISTINCT CASE WHEN targeted THEN split(a.id, '/')[0] END) AS targeted_publishers,
+     count(DISTINCT CASE WHEN targeted AND lic.commercial = true THEN a.id END) AS targeted_commercial,
+     count(DISTINCT CASE WHEN targeted AND lic.commercial IS NULL THEN a.id END) AS targeted_unknown,
      count(DISTINCT CASE WHEN a:Model THEN a.id END) AS all_models,
-     count(DISTINCT CASE WHEN dedicated THEN a.id END) AS dedicated_models,
-     count(DISTINCT CASE WHEN dedicated AND lic.commercial = true THEN a.id END) AS dedicated_commercial,
-     count(DISTINCT CASE WHEN dedicated AND lic.commercial IS NULL THEN a.id END) AS dedicated_unknown,
      count(DISTINCT CASE WHEN a:Dataset THEN a.id END) AS datasets
 RETURN l.name AS language, l.glottocode AS glottocode, l.iso AS iso,
        l.endangerment AS endangerment,
-       dedicated_models, dedicated_commercial, all_models, datasets,
+       targeted_models, targeted_publishers, targeted_commercial, all_models, datasets,
        CASE
          WHEN all_models = 0 AND datasets = 0 THEN 'NOTHING'
          WHEN all_models = 0 THEN 'DATA_ONLY'
-         WHEN dedicated_models = 0 THEN 'MULTILINGUAL_ONLY'
-         WHEN dedicated_commercial > 0 THEN 'COVERED'
-         WHEN dedicated_unknown > 0 THEN 'INCOMPLETE'
+         WHEN targeted_models = 0 THEN 'MULTILINGUAL_ONLY'
+         WHEN targeted_commercial > 0 THEN 'COVERED'
+         WHEN targeted_unknown > 0 THEN 'INCOMPLETE'
          ELSE 'NON_COMMERCIAL_ONLY'
        END AS status
-ORDER BY dedicated_commercial, dedicated_models, all_models, datasets, language
+ORDER BY targeted_commercial, targeted_publishers, targeted_models, all_models, datasets, language
 "#;
 
-/// Q2. Closest related languages (Glottolog tree distance) that have dedicated models for a task.
+/// Q2. Closest related languages (Glottolog tree distance) that have targeted models for a task.
 /// The family filter prunes; the distance itself is a path walk over CHILD_OF.
 pub const NEAREST: &str = r#"
 MATCH (t:Language)
@@ -77,7 +79,7 @@ RETURN a.id AS artifact, CASE WHEN a:Dataset THEN 'dataset' ELSE 'model' END AS 
 ORDER BY depth, artifact
 "#;
 
-/// Q4. Languages with no dedicated model for a task, ranked by their nearest relative that has one.
+/// Q4. Languages with no targeted model for a task, ranked by their nearest relative that has one.
 pub const TRANSFER_READY: &str = r#"
 MATCH (:Country {code: $country})<-[:SPOKEN_IN]-(l:Language)
 WHERE NOT EXISTS {
@@ -100,7 +102,8 @@ RETURN l.name AS gap_language, l.glottocode AS glottocode, l.endangerment AS end
 ORDER BY distance, gap_language
 "#;
 
-/// Models covering one language for a task, broadest last, to see what "coverage" means.
+/// Models covering one language for a task, narrowest first, to see what "coverage" means.
+/// Tiers: dedicated (<= 10 languages), regional (<= `$max_langs`), broad (more).
 pub const MODELS: &str = r#"
 MATCH (l:Language)
 WHERE l.glottocode = $lang OR l.iso = $lang
@@ -109,7 +112,11 @@ WHERE EXISTS { (m)-[:FOR_TASK]->(:Task {name: $task}) }
 OPTIONAL MATCH (m)-[:LICENSED_AS]->(lic:License)
 RETURN m.id AS model, m.language_count AS languages, lic.id AS license,
        m.downloads AS downloads,
-       CASE WHEN m.language_count <= $max_langs THEN 'dedicated' ELSE 'broad' END AS kind
+       CASE
+         WHEN m.language_count <= 10 THEN 'dedicated'
+         WHEN m.language_count <= $max_langs THEN 'regional'
+         ELSE 'broad'
+       END AS kind
 ORDER BY languages, downloads DESC
 "#;
 

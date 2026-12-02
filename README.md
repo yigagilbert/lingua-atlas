@@ -76,16 +76,24 @@ atlas models lug --task asr                     # what "coverage" consists of fo
 atlas query "MATCH (t:Task) RETURN t.name"      # any read-only Cypher
 ```
 
-**Dedicated vs broad coverage.** Many models list hundreds of languages on their card. Such a
-model is recorded, but a language only counts as served when a *dedicated* model covers it:
-one whose card lists at most `--max-langs` languages (default 40, which keeps regional
-multilingual models and excludes 100+ language ones).
+**Targeted vs broad coverage.** Many models list hundreds of languages on their card. Each
+model is classed by how many languages it lists:
+
+| Tier | Languages listed | Example |
+|---|---|---|
+| dedicated | 1–10 | a Whisper fine-tune for Luganda |
+| regional | 11–`--max-langs` (default 100) | a 50-language African ASR model |
+| broad | more | 1,600+ language models |
+
+Dedicated and regional models are *targeted* and count as coverage. Broad models are
+recorded but don't make a language covered. `gaps` also counts distinct publishers (the
+Hugging Face namespace), so 17 experiment checkpoints from one researcher read as one source.
 
 | Status | Meaning |
 |---|---|
-| `COVERED` | at least one dedicated, commercially usable model |
-| `NON_COMMERCIAL_ONLY` | dedicated models exist, all non-commercial |
-| `INCOMPLETE` | dedicated models exist, licenses unknown |
+| `COVERED` | at least one targeted, commercially usable model |
+| `NON_COMMERCIAL_ONLY` | targeted models exist, all non-commercial |
+| `INCOMPLETE` | targeted models exist, licenses unknown |
 | `MULTILINGUAL_ONLY` | only broad models list it |
 | `DATA_ONLY` | datasets but no models |
 | `NOTHING` | no models or datasets |
