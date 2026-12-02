@@ -23,6 +23,8 @@ whole base-model chain is clear.
 Written in Rust, embedding Relate as a library. Built for the Relate by Neo4j Hackathon
 (started 29 November 2026). Results for Uganda, Kenya and Tanzania:
 [`docs/findings.md`](docs/findings.md).
+How this relates to earlier work on language coverage, licence supply chains and transfer:
+[Related work](docs/findings.md#related-work).
 
 ## Why a graph, and why Relate
 
@@ -292,9 +294,11 @@ gaps and description levels. See [`tests/fixtures/README.md`](tests/fixtures/REA
   authors and are sometimes wrong or missing.
 - **Licence screening is a triage aid, not legal advice.** Training-data licences are
   reported but don't affect coverage.
-- **Genealogy, not similarity.** Tree distance is a good prior for transfer learning, not a
-  guarantee: phonology, orthography and contact matter too. Glottolog's tree depth varies
-  by family, so distances compare within a family, not across families.
+- **Genealogy, not similarity.** `transfer` lists licence-filtered genealogical candidates,
+  a baseline rather than a donor recommendation: recent ASR studies find the closest
+  relatives are not always the best donors, and phonology, orthography and contact matter
+  too. Glottolog's tree depth varies by family, so distances compare within a family, not
+  across families.
 - **Unmapped codes.** Umbrella ISO codes (e.g. Luhya `luy`, Kalenjin `kln`, Oromo `orm`)
   don't resolve to a single Glottolog language, and dialect-level languoids aren't treated
   as languages. Both undercount coverage.
@@ -308,7 +312,9 @@ gaps and description levels. See [`tests/fixtures/README.md`](tests/fixtures/REA
   no Glottolog language. Speaker sums are lower bounds over the languages that have one.
 - **Data-ready rests on dataset metadata.** A dataset's licence, task and language tags are
   self-reported, some "datasets" are benchmark-result repositories, and re-uploads may not
-  carry the original's terms. Share-alike licences still bind.
+  carry the original's terms: one CC0-labelled re-upload of Mozilla Common Voice data, whose
+  source forbids re-hosting, is the only support for 9 of the 24 data-ready pairs in the
+  findings. Share-alike licences still bind.
 - **Coverage is limited to the countries fetched.** The committed snapshot covers Uganda,
   Kenya, Tanzania, Rwanda, South Sudan and the DR Congo.
 

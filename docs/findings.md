@@ -20,20 +20,24 @@ Every number below comes from the committed store and the command shown with it.
 4. **Most of Uganda's gap is fixable metadata.** Nine Ugandan languages are `INCOMPLETE`:
    targeted models exist, but none has a verifiable chain. All nine trace back to three
    Sunbird models whose chains end in a missing or unlicensed base model.
-5. **The family tree points to realistic transfer sources**, but fewer once licences
-   count. 30 of Uganda's 40 languages without a targeted model have a resourced relative
-   within distance 6. Requiring commercially clear models, 53 languages are gaps and only
+5. **The family tree gives transfer candidates, but fewer once licences count.** 30 of
+   Uganda's 40 languages without a targeted model have a resourced relative within
+   distance 6. Requiring commercially clear models, 53 languages are gaps and only
    25 have a clear source within that distance.
-6. **In people, Uganda and Kenya look better than in languages; Tanzania can't be measured
-   yet.** Where LinguaMeta has a country figure, `COVERED` languages account for 12.6
-   million of 31.5 million counted speakers in Uganda and 24.3 million of 41.8 million in
-   Kenya. In Tanzania none of the nine `COVERED` languages has a Tanzanian figure, so the
-   people view says nothing about coverage there. 53% of Uganda's languages, 41% of
-   Kenya's and 33% of Tanzania's have no figure for that country.
-7. **24 country-language pairs are data-ready** (14 in Uganda, 6 in Kenya, 4 in Tanzania):
-   no commercially clear targeted model, but at least one commercially licensed targeted
-   ASR dataset. They include Sukuma (5.1 million in Tanzania), Gusii (2.6 million in Kenya)
-   and Chiga (2.3 million in Uganda).
+6. **The gaps include languages with millions of speakers.** Uganda's nine `INCOMPLETE`
+   languages have at least 8.6 million speakers between them (LinguaMeta, where a Uganda
+   figure exists: seven of the nine). Tanzania's largest language without a commercially
+   usable model, Sukuma, has 5.1 million; Kenya's, Gusii, 2.6 million. These are lower
+   bounds for specific groups. Speaker figures are missing for 53% of Uganda's languages,
+   41% of Kenya's and 33% of Tanzania's, and for Swahili everywhere, so no share of
+   speakers covered is given.
+7. **15 country-language pairs are data-ready without relying on one questionable
+   upload** (6 in Uganda, 5 in Kenya, 4 in Tanzania): no commercially clear targeted model,
+   but at least one commercially licensed targeted ASR dataset. They include Sukuma (5.1
+   million in Tanzania), Gusii (2.6 million in Kenya), and Lugbara and Teso (1.7 million
+   each in Uganda). Counting everything, 24 pairs qualify (14, 6, 4). The other 9 rest
+   only on a Hugging Face re-upload of Mozilla Common Voice data labelled CC0-1.0, whose
+   original terms forbid re-hosting; they are unverified.
 
 ## Method
 
@@ -58,6 +62,73 @@ Training-data licences are reported by `lineage` but don't affect coverage.
 **Statuses.** `COVERED` (≥ 1 targeted model with a `CLEAR` chain), `INCOMPLETE` (targeted
 models exist, none `CLEAR`, at least one `INCOMPLETE`), `NON_COMMERCIAL_ONLY` (all targeted
 models `BLOCKED`), `MULTILINGUAL_ONLY` (only broad models), `DATA_ONLY`, `NOTHING`.
+
+## Related work
+
+**Language coverage inventories.** Joshi et al. (2020) relate languages' resources to
+their representation in NLP and find that only a very small number of the world's 7,000+
+languages are represented in language technologies. Ranathunga and de Silva (2022) probe the disparity using speaker
+population and vitality categories, across data, research volume, multilingual platforms
+and pre-trained models. Occhini et al. (2026) analyse AI resources for 6,003 languages and
+report a widening gap. These studies count resources per language. Lingua Atlas measures
+usable coverage: targeted rather than broad models, licence-clear through the whole
+base-model chain, with publisher counts.
+
+**Licences in the Hugging Face supply chain.** Stalnaker et al. (2025) study
+documentation, supply chains and licensing across 760,460 models and 175,000 datasets.
+Jewitt et al. (2025) find that 35.5% of model-to-application transitions drop restrictive
+clauses by relicensing under permissive terms. Jewitt et al. (2026) name
+*permissive-washing*: artifacts labelled free to use without the licence text, notices and
+upstream attribution that make the label actionable, in 124,278 supply chains. Wang et al.
+(2026) detect licence incompatibilities in LLM supply chains. Licence inheritance is
+therefore established. Our addition is joining it to language coverage: to our knowledge,
+prior work hasn't asked which languages lose usable coverage once inheritance is applied.
+The Peacockery re-upload in section 8 shows the same pattern on the data side: a CC0-1.0
+label on a copy whose source forbids re-hosting.
+
+**Choosing transfer languages.** Dhasmana, Srivastava and Chiang (2026) rank donor
+languages for low-resource ASR and find that effective donors are not always the closest
+linguistic relatives. Prud'hommeaux et al. (2026) find, for endangered-language ASR, that
+adding data from unrelated languages lowered error rates more than adding related-language
+data. `transfer` therefore produces licence-filtered genealogical candidates: a baseline
+for experiments, not a donor recommendation.
+
+**Data sources.** Glottolog 5.4 (Hammarström et al., 2026) for languages, classification,
+countries, endangerment and description level; LinguaMeta (Ritchie et al., 2024) for
+speaker figures. The broadest models in the snapshot include Omnilingual ASR checkpoints
+(Omnilingual ASR team, 2025), which cover over 1,600 languages.
+
+### References
+
+- Dhasmana, A., Srivastava, A. and Chiang, D. 2026. DonorRank: Donor Language Selection
+  for Low-Resource Cross-Lingual Speech Recognition. arXiv:2608.11441.
+- Hammarström, H., Forkel, R., Haspelmath, M. and Bank, S. 2026. Glottolog 5.4. Leipzig:
+  Max Planck Institute for Evolutionary Anthropology. https://glottolog.org
+- Jewitt, J., Li, H., Adams, B., Rajbahadur, G. K. and Hassan, A. E. 2025. From Hugging Face
+  to GitHub: Tracing License Drift in the Open-Source AI Ecosystem. arXiv:2509.09873.
+- Jewitt, J., Rajbahadur, G. K., Li, H., Adams, B. and Hassan, A. E. 2026. Permissive-Washing
+  in the Open AI Supply Chain: A Large-Scale Audit of License Integrity. arXiv:2602.08816.
+- Joshi, P., Santy, S., Budhiraja, A., Bali, K. and Choudhury, M. 2020. The State and Fate of
+  Linguistic Diversity and Inclusion in the NLP World. In *Proceedings of ACL 2020*,
+  pp. 6282–6293. https://aclanthology.org/2020.acl-main.560/
+- Occhini, G., Tanaka-Ishii, K., Barford, A., et al. 2026. Artificial intelligence is
+  creating a new global linguistic hierarchy. arXiv:2602.12018.
+- Omnilingual ASR team (Keren, G., Kozhevnikov, A., Meng, Y., et al.). 2025. Omnilingual
+  ASR: Open-Source Multilingual Speech Recognition for 1600+ Languages. arXiv:2511.09690.
+- Prud'hommeaux, E., Scheppat, H., Hernandez, N. and Le Ferrand, E. 2026. A Family Affair:
+  Counterintuitive transfer effects in ASR for endangered languages. In *Proceedings of
+  EMNLP 2026*, pp. 28389–28397. https://aclanthology.org/2026.emnlp-main.1246/
+- Ranathunga, S. and de Silva, N. 2022. Some Languages are More Equal than Others: Probing
+  Deeper into the Linguistic Disparity in the NLP World. In *Proceedings of AACL-IJCNLP
+  2022*, pp. 823–848. https://aclanthology.org/2022.aacl-main.62/
+- Ritchie, S., van Esch, D., Okonkwo, U., Vashishth, S. and Drummond, E. 2024. LinguaMeta:
+  Unified Metadata for Thousands of Languages. In *Proceedings of LREC-COLING 2024*,
+  pp. 10530–10538. https://aclanthology.org/2024.lrec-main.921/
+- Stalnaker, T., Wintersgill, N., Chaparro, O., Heymann, L. A., Di Penta, M., German, D. M.
+  and Poshyvanyk, D. 2025. An Empirical Analysis of Machine Learning Model and Dataset
+  Documentation, Supply Chain, and Licensing Challenges on Hugging Face. arXiv:2502.04484.
+- Wang, B., Chen, Y., Shi, J., Li, M., Lyu, Y., Wu, Y., Lin, Y. and Yang, Z. 2026. Hidden
+  Licensing Risks in the LLMware Ecosystem. arXiv:2602.10758.
 
 ## 1. Listings vs usable coverage
 
@@ -159,7 +230,9 @@ Coverage counts hide how few sources stand behind a language:
 
 `atlas transfer --country UG --task asr` ranks each language without a targeted model by its
 nearest relative that has one. 30 of 40 such languages have a relative within distance 6.
-Examples that match established classification:
+These are genealogical candidates, not donor recommendations: recent ASR work finds that
+the closest relatives are not always the best donors (see Related work). Examples that
+match established classification:
 
 | Language | Nearest resourced relative | Distance |
 |---|---|---|
@@ -237,9 +310,11 @@ threshold; the per-status sums move with the statuses (e.g. Kenya's `COVERED` su
 | Kenya | Gusii (MULTILINGUAL_ONLY, 2,600,000), Chuka (NOTHING, 2,000,000 ⚠), Kipsigis (MULTILINGUAL_ONLY, 1,900,000), Bukusu (NON_COMMERCIAL_ONLY, 1,400,000), Turkana (MULTILINGUAL_ONLY, 990,000), Nandi (MULTILINGUAL_ONLY, 950,000) |
 | Tanzania | Sukuma (NON_COMMERCIAL_ONLY, 5,100,000), Segeju (MULTILINGUAL_ONLY, 2,600,000 ⚠), Nyamwezi (MULTILINGUAL_ONLY, 1,900,000), Makonde (MULTILINGUAL_ONLY, 1,500,000), Machinga (NOTHING, 1,400,000), Ndonde Hamba (DATA_ONLY, 1,400,000 ⚠), Gogo and Nyakyusa-Ngonde (MULTILINGUAL_ONLY, 1,400,000 each) |
 
-Uganda's nine `INCOMPLETE` languages (seven with a figure) hold 8,590,000 counted
-speakers. If the Sunbird chains in section 4 cleared, the counted speakers of `COVERED`
-languages in Uganda would rise from 12,560,000 to 21,150,000.
+Read every sum here as a lower bound for that group, not as a share of a country's
+speakers: the `all` rows leave out the languages with no figure, including Swahili. For
+example, Uganda's nine `INCOMPLETE` languages have at least 8,590,000 speakers (seven have a
+Uganda figure); they are the languages whose models section 4 traces to missing licence
+metadata.
 
 **What the numbers can't say.**
 
@@ -253,6 +328,9 @@ languages in Uganda would rise from 12,560,000 to 21,150,000.
   Uganda 32 million), which has no glottocode and doesn't match Glottolog's Swahili
   (`swh`). The individual-language record `swh` has no figures. Those figures evidently
   include second-language speakers, and they aren't loaded.
+- **Don't divide one row by another.** Because coverage of figures differs by status (5
+  of 7 `COVERED` languages in Uganda, 0 of 9 in Tanzania), the ratio of `COVERED` speakers
+  to the `all` row reflects which languages LinguaMeta covers as much as which are served.
 - **Tanzania's `COVERED` sum of 0** means no figure, not no people: none of the nine covered
   languages (including Swahili, Luo and Kinyarwanda) has a Tanzanian figure.
 - **Rounding and sources.** LinguaMeta rounds by order of magnitude and cites CLDR,
@@ -331,6 +409,38 @@ the count of targeted datasets with a non-commercial or unknown licence):
 `ready_speakers` of 11,690,000, 4,160,000 and 5,250,000 over the languages that have a
 figure. At threshold 10 the counts fall to 6, 5 and 3; at 200 they are 15, 6 and 8.
 
+**With and without the Peacockery upload** (threshold 100). Some languages' only commercial
+targeted dataset is `Peacockery/mozilla-common-voice-spontaneous-speech-asr-shared-task`:
+
+| Country | Data-ready | Only via Peacockery | Not dependent on it | Speakers (not dependent, where a figure exists) |
+|---|---|---|---|---|
+| Uganda | 14 | 8: Kenyi, Chiga, Konzo, Ruuli, Amba, Kuku, Lendu, Nubi | 6: Lugbara, Teso, Masaaba, Tooro, Bukusu, Rundi | 5,520,000 |
+| Kenya | 6 | 1: Nubi | 5: Gusii, Bukusu, Marachi, Masaaba, Teso | 4,160,000 |
+| Tanzania | 4 | 0 | 4: Sukuma, Matengo, Gusii, Rundi | 5,250,000 |
+| **All** | **24** | **9** | **15** | |
+
+```bash
+for c in UG KE TZ; do ./target/release/atlas --json ready --country $c --task asr | python3 -c "import json,sys; P='Peacockery/mozilla-common-voice-spontaneous-speech-asr-shared-task'; r=json.load(sys.stdin); rest=[x for x in r if x['example_datasets']!=[P]]; print('$c', len(r), len(r)-len(rest), [x['language'] for x in rest], sum(x['speakers_in_country'] or 0 for x in rest))"; done
+```
+
+(Every data-ready row lists at most three commercial datasets, so `example_datasets`,
+capped at five, is the full list.)
+
+**What the original's terms say.** The Peacockery card declares CC0-1.0 and says the
+archives were "uploaded unchanged" from Mozilla Data Collective (MDC), which it says
+reports them as CC0-1.0. MDC's own pages for the source datasets
+([train/dev](https://mozilladatacollective.com/datasets/cmfzu8u8wa555eq8onrk334h4),
+[test](https://mozilladatacollective.com/datasets/cminc35no007no707hql26lzk)) do give
+CC0-1.0, but add conditions: users agree they "will not re-host or re-share this dataset"
+and will not try to identify speakers. MDC's [terms](https://mozilladatacollective.com/terms)
+forbid mirroring datasets elsewhere, and its
+[FAQ](https://community.mozilladatacollective.com/faq-can-i-get-the-common-voice-or-other-mdc-datasets-from-other-platforms-like-github-or-hugging-face/)
+says Common Voice is available only through MDC. So the re-upload's bare CC0 label doesn't
+carry the original's conditions, and the upload itself appears to breach them. Treat the
+nine pairs that depend on it as unverified. The data may still be usable by downloading it
+from MDC under MDC's terms; the atlas sees only Hugging Face, so it can't count that route.
+(Public pages only; checked 2 December 2026; not legal advice.)
+
 The datasets' licences (`atlas query` over `LICENSED_AS`): CC0-1.0 (the Peacockery set),
 CC-BY-4.0 (KenCorpus, Gusii, Afrivoice, Sukuma corpus, Sukuma-Voices, waxalnet), Apache-2.0
 (Sukuma-Voices-ACL) and CC-BY-SA-4.0 (Sunbird/salt, Professor/masaaba-speech-data,
@@ -341,15 +451,21 @@ Readings:
 - **Sukuma is the clearest case.** Tanzania's largest language without a commercially
   usable model has three dedicated, permissively licensed speech datasets and only
   non-commercial targeted models.
-- **All nine of Uganda's `INCOMPLETE` languages are also data-ready.** Fixing the Sunbird
-  metadata (section 4) or training on the listed data are two independent routes.
-- **One dataset carries most of Uganda's list.** The Peacockery shared-task set (26
-  languages, CC0-1.0) is the only commercial dataset for 8 of the 14 Ugandan languages. It
-  appears to be a third-party upload of a Mozilla Common Voice shared task; whether its
-  licence matches the original's isn't checked here.
-- **Not every "dataset" is training data.** `waxal-benchmarking/waxalnet-asr-results` is,
-  by its name, a benchmark-results repository; Masaaba still qualifies through
-  `Professor/masaaba-speech-data`.
+- **Four of Uganda's nine `INCOMPLETE` languages are data-ready without the Peacockery
+  upload** (Lugbara, Teso, Masaaba, Tooro); all nine are with it. For those four, fixing
+  the Sunbird metadata (section 4) and training on the listed data are two independent
+  routes.
+- **One upload carries most of Uganda's list.** The Peacockery set (26 languages) is the
+  only commercial dataset for 8 of the 14 Ugandan languages, including the two largest by
+  figure, Kenyi (flagged in section 7) and Chiga. See above for why it doesn't count as
+  verified.
+- **Not every "dataset" is training data.** The
+  [`waxal-benchmarking/waxalnet-asr-results`](https://huggingface.co/datasets/waxal-benchmarking/waxalnet-asr-results)
+  card describes per-utterance transcripts and analysis outputs behind a paper's scores and
+  says no audio is included: it is evaluation results, not speech data. Masaaba still
+  qualifies through
+  [`Professor/masaaba-speech-data`](https://huggingface.co/datasets/Professor/masaaba-speech-data),
+  a Masaaba speech corpus (about 42.7 hours of audio) taken from WAXAL.
 - **Share-alike still applies.** Three of the datasets are CC-BY-SA-4.0. That allows
   commercial use but can impose terms on derived works; how they apply to trained models is
   unsettled.
@@ -368,6 +484,8 @@ Readings:
 - **Unmapped codes.** Umbrella codes such as Luhya (`luy`), Kalenjin (`kln`) and Oromo
   (`orm`) don't resolve to a single Glottolog language, and dialect-level languoids (e.g.
   Thur, listed under Labwor) aren't treated as languages. Both cause undercounting.
+- **Dataset licences are taken as declared.** A re-upload's licence may not carry the
+  original's terms (section 8). Only the Peacockery upload was traced to its source.
 - **Speaker figures are approximate and partial.** See section 7: rounded, mixed sources,
   some apparently counting ethnic population, and missing for a third to a half of the
   languages in each country.

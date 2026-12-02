@@ -160,14 +160,21 @@ New columns (after):
 
 ## New findings (docs/findings.md sections 7–8)
 
-- Counted speakers by status at threshold 100: UG 31,462,000 over 28 of 60 languages
-  (COVERED 12,560,000); KE 41,761,590 over 48 of 82 (COVERED 24,320,000); TZ 35,980,200
-  over 95 of 142 (COVERED 0, because none of Tanzania's 9 covered languages has a TZ figure).
+- Speaker sums are lower bounds for specific groups, not coverage shares: figures are
+  missing for 32 of 60 Ugandan, 34 of 82 Kenyan and 47 of 142 Tanzanian languages, and for
+  Swahili everywhere. For example, Uganda's nine `INCOMPLETE` languages have at least
+  8,590,000 speakers (seven with a Uganda figure). Per-status sums are in the table above
+  and in findings section 7, which warns against dividing one row by another.
 - Largest uncovered languages: Kenyi (UG, 3.1M, flagged), Chiga (2.3M), Lugbara and Teso
   (1.7M); Gusii (KE, 2.6M), Chuka (2.0M, flagged), Kipsigis (1.9M); Sukuma (TZ, 5.1M),
   Segeju (2.6M, flagged), Nyamwezi (1.9M).
-- Data-ready: 14 (UG), 6 (KE), 4 (TZ) at threshold 100, listed with datasets. All nine of
-  Uganda's `INCOMPLETE` languages are data-ready.
+- Data-ready at threshold 100: 24 pairs (14 UG, 6 KE, 4 TZ). 15 don't depend on
+  `Peacockery/mozilla-common-voice-spontaneous-speech-asr-shared-task` (6 UG, 5 KE, 4 TZ);
+  9 rest only on it (8 UG, 1 KE). That upload is labelled CC0-1.0, but its Mozilla Data
+  Collective source adds "will not re-host or re-share" and no-speaker-identification
+  conditions, so findings section 8 treats those 9 as unverified. Four of Uganda's nine
+  `INCOMPLETE` languages (Lugbara, Teso, Masaaba, Tooro) are data-ready without it; all
+  nine are with it.
 
 ## Store size
 
@@ -195,9 +202,14 @@ The build took 176 s.
 - **Commercial dataset = `License.commercial = true`.** CC-BY-SA counts as commercial, as in
   the existing licence classes; no-derivatives datasets would also count (none appear in
   the UG/KE/TZ results). Dataset licences are not inherited or chain-checked.
-- **`waxal-benchmarking/waxalnet-asr-results`** is tagged as an ASR dataset but looks like
-  benchmark results by its name; Masaaba qualifies without it. The Peacockery CC0 set
-  appears to be a third-party upload; I didn't check its upstream terms.
+- **`waxal-benchmarking/waxalnet-asr-results`** is tagged as an ASR dataset, but its card
+  says it holds per-utterance transcripts and scores and "No audio is included here": it is
+  evaluation results. Masaaba qualifies without it, through `Professor/masaaba-speech-data`.
+- **The Peacockery CC0 upload** was traced to its source after this report was first
+  written: the original is CC0-1.0 with contractual conditions (no re-hosting, no speaker
+  identification) that the upload's label omits. Details and URLs are in
+  `FINDINGS_EDIT_REPORT.md` and findings section 8. `atlas ready` still counts it, because
+  the atlas reads declared licences; the findings report both counts.
 - `.gitignore` now lists `/target/`.
 - The rebuilt `data/atlas.rl` has mode 600 on disk (Relate creates the file that way). Git
   doesn't track this, but a copied file may be unreadable by other users.
