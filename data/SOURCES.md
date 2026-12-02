@@ -26,6 +26,7 @@ git clone --depth 1 --branch v5.4 https://github.com/glottolog/glottolog-cldf ..
 | Scope | every Glottolog language with an ISO 639-3 code spoken in those six countries |
 | Limit | 5,000 results per language tag, models and datasets |
 | Fields | repo ID, tags, card language and licence, pipeline tag, downloads, likes, last modified |
+| Access | unauthenticated public API only; no token is used or supported, so the snapshot holds only public metadata and anyone can reproduce it |
 
 ## Checksums
 

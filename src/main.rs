@@ -171,19 +171,18 @@ fn main() -> Result<()> {
                     .filter_map(|r| r["iso"].as_str().map(String::from))
                     .collect()
             };
-            let token = std::env::var("HF_TOKEN").ok();
             println!(
                 "querying Hugging Face for {} languages in {}",
                 isos.len(),
                 countries.join(",")
             );
-            let report = huggingface::fetch(&isos, &out, limit, token.as_deref(), fresh)?;
+            let report = huggingface::fetch(&isos, &out, limit, fresh)?;
             println!(
                 "wrote {} records to {out} ({} languages fetched, {} already done)",
                 report.records, report.fetched, report.skipped_done
             );
             if resolve_lineage {
-                let r = huggingface::resolve_lineage(&out, 10, token.as_deref())?;
+                let r = huggingface::resolve_lineage(&out, 10)?;
                 println!(
                     "resolved {} base models and {} training datasets; {} unavailable (kept as stubs)",
                     r.models, r.datasets, r.unavailable

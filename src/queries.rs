@@ -27,23 +27,42 @@ pub fn is_speech_task(task: &str) -> bool {
     SPEECH_TASKS.contains(&task)
 }
 
-/// Build-time pass: set `base_verdict` on every model by walking its full
-/// `DERIVED_FROM` chain (no depth limit; Cypher's relationship uniqueness stops cycles).
+/// Build-time pass over every model's full `DERIVED_FROM` chain (no depth limit; Cypher's
+/// relationship uniqueness stops cycles). Sets:
+/// - `base_verdict`: BLOCKED, INCOMPLETE or CLEAR (see the module docs);
+/// - `chain_issue`: why, for the nearest link that decides it: `non-commercial`,
+///   `no-derivatives`, `unavailable` (not publicly fetchable) or `unknown-licence`;
+/// - `chain_issue_at`: the ID of that link (the model itself if the issue is its own).
+///
+/// A blocking issue anywhere in the chain wins over a nearer unverifiable one.
 pub const BASE_VERDICTS: &str = r#"
 MATCH (m:Model)
 OPTIONAL MATCH p = (m)-[:DERIVED_FROM*0..]->(a:Model)
 WITH m, a, min(length(p)) AS depth
 OPTIONAL MATCH (a)-[:LICENSED_AS]->(lic:License)
-WITH m, collect({
-       stub: coalesce(a.stub, false),
-       commercial: lic.commercial,
-       no_derivatives: depth > 0 AND lic.derivatives = false
-     }) AS chain
+WITH m, a, depth,
+     CASE
+       WHEN lic.commercial = false THEN 'non-commercial'
+       WHEN depth > 0 AND lic.derivatives = false THEN 'no-derivatives'
+       WHEN coalesce(a.stub, false) THEN 'unavailable'
+       WHEN lic.commercial IS NULL THEN 'unknown-licence'
+     END AS issue
+ORDER BY depth
+WITH m, collect(CASE WHEN issue IS NOT NULL THEN {id: a.id, issue: issue} END) AS issues
+WITH m, issues, [x IN issues WHERE x.issue IN ['non-commercial', 'no-derivatives']] AS blocks
 SET m.base_verdict = CASE
-  WHEN any(x IN chain WHERE x.commercial = false OR x.no_derivatives) THEN 'BLOCKED'
-  WHEN any(x IN chain WHERE x.stub OR x.commercial IS NULL) THEN 'INCOMPLETE'
-  ELSE 'CLEAR'
-END
+      WHEN size(blocks) > 0 THEN 'BLOCKED'
+      WHEN size(issues) > 0 THEN 'INCOMPLETE'
+      ELSE 'CLEAR'
+    END,
+    m.chain_issue = CASE
+      WHEN size(blocks) > 0 THEN blocks[0].issue
+      WHEN size(issues) > 0 THEN issues[0].issue
+    END,
+    m.chain_issue_at = CASE
+      WHEN size(blocks) > 0 THEN blocks[0].id
+      WHEN size(issues) > 0 THEN issues[0].id
+    END
 "#;
 
 pub fn compute_verdicts(store: &mut Store) -> Result<()> {
@@ -189,7 +208,8 @@ MATCH (m:Model)-[:COVERS]->(l)
 WHERE EXISTS { (m)-[:FOR_TASK]->(:Task {name: $task}) }
 OPTIONAL MATCH (m)-[:LICENSED_AS]->(lic:License)
 RETURN m.id AS model, m.language_count AS languages, lic.id AS license,
-       m.base_verdict AS base_chain, m.downloads AS downloads,
+       m.base_verdict AS base_chain, m.chain_issue AS issue, m.chain_issue_at AS issue_at,
+       m.downloads AS downloads,
        CASE
          WHEN m.language_count > $max_langs THEN 'broad'
          WHEN m.language_count <= 10 THEN 'dedicated'

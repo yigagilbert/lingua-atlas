@@ -258,6 +258,37 @@ fn inherited_licence_decides_commercial_coverage() {
         "NOT_FOUND"
     );
 
+    // Each verdict names its cause and the link where it occurs.
+    let issue = |store: &mut Store, id: &str| {
+        let rows = store
+            .rows(
+                "MATCH (m:Model {id: $id}) RETURN m.chain_issue AS issue, m.chain_issue_at AS at",
+                json!({ "id": id }),
+            )
+            .unwrap();
+        (rows[0]["issue"].clone(), rows[0]["at"].clone())
+    };
+    assert_eq!(
+        issue(&mut store, "example-org/asr-ach-on-nc-base"),
+        (json!("non-commercial"), json!("example-org/asr-ach-nc"))
+    );
+    assert_eq!(
+        issue(&mut store, "example-org/tts-lug-derived"),
+        (json!("unavailable"), json!("example-org/unknown-base"))
+    );
+    assert_eq!(
+        issue(&mut store, "example-org/from-nd-base"),
+        (json!("no-derivatives"), json!("example-org/nd-base"))
+    );
+    assert_eq!(
+        issue(&mut store, "example-org/chain-0"),
+        (json!("non-commercial"), json!("example-org/chain-9"))
+    );
+    assert_eq!(
+        issue(&mut store, "example-org/whisper-small-lug"),
+        (Json::Null, Json::Null)
+    );
+
     // Non-commercial training data is advisory and doesn't block the base chain.
     assert_eq!(
         verdict(&mut store, "example-org/asr-lug-on-nc-data"),

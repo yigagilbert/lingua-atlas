@@ -64,6 +64,73 @@ fn strings(value: Option<&Json>) -> Vec<String> {
     }
 }
 
+const FILE_EXTENSIONS: &[&str] = &[
+    "json",
+    "jsonl",
+    "csv",
+    "tsv",
+    "txt",
+    "parquet",
+    "arrow",
+    "zip",
+    "gz",
+    "tar",
+    "pt",
+    "bin",
+    "safetensors",
+    "yaml",
+    "yml",
+];
+
+/// Whether `id` can be a Hugging Face repo ID (`name` or `owner/name`). Model cards sometimes
+/// list local training files (`datasets/train.jsonl`) or URLs as datasets or base models;
+/// those can't be fetched and aren't repos.
+pub fn is_repo_id(id: &str) -> bool {
+    let parts: Vec<&str> = id.split('/').collect();
+    let valid_part = |p: &str| {
+        !p.is_empty()
+            && p.len() <= 96
+            && !p.starts_with('.')
+            && !p.starts_with('-')
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    let has_file_extension = parts
+        .last()
+        .and_then(|p| p.rsplit_once('.'))
+        .is_some_and(|(_, ext)| FILE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()));
+    (1..=2).contains(&parts.len())
+        && parts.iter().all(|p| valid_part(p))
+        && !(parts.len() == 2 && matches!(parts[0], "datasets" | "models" | "spaces" | "data"))
+        && !has_file_extension
+}
+
+/// Move `derived_from` and `trained_on` entries that aren't repo IDs into
+/// `unresolvable_refs`, so they're kept for provenance but never fetched or loaded as stubs.
+pub fn sanitize_refs(rec: &mut Json) {
+    let mut bad: Vec<Json> = rec["unresolvable_refs"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if let Some(items) = rec["derived_from"].as_array().cloned() {
+        let (ok, rejected): (Vec<Json>, Vec<Json>) = items
+            .into_iter()
+            .partition(|d| d["id"].as_str().is_some_and(is_repo_id));
+        bad.extend(rejected.into_iter().map(|d| d["id"].clone()));
+        rec["derived_from"] = Json::Array(ok);
+    }
+    if let Some(items) = rec["trained_on"].as_array().cloned() {
+        let (ok, rejected): (Vec<Json>, Vec<Json>) = items
+            .into_iter()
+            .partition(|d| d.as_str().is_some_and(is_repo_id));
+        bad.extend(rejected);
+        rec["trained_on"] = Json::Array(ok);
+    }
+    if !bad.is_empty() {
+        rec["unresolvable_refs"] = Json::Array(bad);
+    }
+}
+
 /// Turn one HF API record into an atlas record. `kind` is "model" or "dataset".
 pub fn normalise(kind: &str, info: &Json, queried_iso3: Option<&str>) -> Json {
     let id = info["id"]
@@ -130,7 +197,7 @@ pub fn normalise(kind: &str, info: &Json, queried_iso3: Option<&str>) -> Json {
     }
 
     let prefix = if kind == "dataset" { "datasets/" } else { "" };
-    json!({
+    let mut rec = json!({
         "kind": kind,
         "id": id,
         "url": format!("https://huggingface.co/{prefix}{id}"),
@@ -142,7 +209,9 @@ pub fn normalise(kind: &str, info: &Json, queried_iso3: Option<&str>) -> Json {
         "downloads": info.get("downloads"),
         "likes": info.get("likes"),
         "last_modified": info.get("lastModified"),
-    })
+    });
+    sanitize_refs(&mut rec);
+    rec
 }
 
 /// Fields requested from list endpoints. Asking for only these (instead of `full=true`)
@@ -166,29 +235,29 @@ fn expand(fields: &[&str]) -> String {
 
 /// GET a JSON page. Returns the body and the next-page URL from the `Link` header, if any.
 /// Retries with backoff on network errors, 429 and 5xx.
-fn get_page(agent: &ureq::Agent, url: &str, token: Option<&str>) -> Result<(Json, Option<String>)> {
+fn get_page(agent: &ureq::Agent, url: &str) -> Result<(Json, Option<String>)> {
     let mut attempt = 0;
     loop {
-        let mut request = agent.get(url);
-        if let Some(t) = token {
-            request = request.header("Authorization", &format!("Bearer {t}"));
-        }
-        let outcome = request
-            .call()
-            .map_err(anyhow::Error::from)
-            .and_then(|mut response| {
-                let next = response
-                    .headers()
-                    .get("link")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(next_link);
-                let body = response
-                    .body_mut()
-                    .with_config()
-                    .limit(MAX_BODY)
-                    .read_json::<Json>()?;
-                Ok((body, next))
-            });
+        // Deliberately unauthenticated: the atlas uses only metadata anyone can fetch, so
+        // every number is reproducible and nothing private can enter the store.
+        let outcome =
+            agent
+                .get(url)
+                .call()
+                .map_err(anyhow::Error::from)
+                .and_then(|mut response| {
+                    let next = response
+                        .headers()
+                        .get("link")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(next_link);
+                    let body = response
+                        .body_mut()
+                        .with_config()
+                        .limit(MAX_BODY)
+                        .read_json::<Json>()?;
+                    Ok((body, next))
+                });
         match outcome {
             Ok(page) => return Ok(page),
             Err(e) => {
@@ -222,16 +291,11 @@ fn next_link(header: &str) -> Option<String> {
 }
 
 /// Follow pagination until `max` items or no next page.
-fn list_all(
-    agent: &ureq::Agent,
-    first: String,
-    token: Option<&str>,
-    max: usize,
-) -> Result<Vec<Json>> {
+fn list_all(agent: &ureq::Agent, first: String, max: usize) -> Result<Vec<Json>> {
     let mut items = Vec::new();
     let mut url = Some(first);
     while let Some(u) = url {
-        let (page, next) = get_page(agent, &u, token)?;
+        let (page, next) = get_page(agent, &u)?;
         items.extend(page.as_array().cloned().unwrap_or_default());
         if items.len() >= max {
             items.truncate(max);
@@ -242,8 +306,8 @@ fn list_all(
     Ok(items)
 }
 
-fn get_json(agent: &ureq::Agent, url: &str, token: Option<&str>) -> Result<Json> {
-    get_page(agent, url, token).map(|(body, _)| body)
+fn get_json(agent: &ureq::Agent, url: &str) -> Result<Json> {
+    get_page(agent, url).map(|(body, _)| body)
 }
 
 /// Add a fetched record. A record seen again replaces the earlier one (newest metadata
@@ -296,12 +360,7 @@ fn progress_path(out: &Path) -> std::path::PathBuf {
 }
 
 /// Fetch metadata for one language: every query tag, models and datasets.
-fn fetch_language(
-    agent: &ureq::Agent,
-    iso3: &str,
-    max_per_tag: usize,
-    token: Option<&str>,
-) -> Result<Vec<Json>> {
+fn fetch_language(agent: &ureq::Agent, iso3: &str, max_per_tag: usize) -> Result<Vec<Json>> {
     let page = max_per_tag.min(1000);
     let root = api();
     let mut records = Vec::new();
@@ -310,14 +369,14 @@ fn fetch_language(
             "{root}/models?filter={tag}&limit={page}{}",
             expand(MODEL_FIELDS)
         );
-        for info in list_all(agent, models, token, max_per_tag)? {
+        for info in list_all(agent, models, max_per_tag)? {
             records.push(normalise("model", &info, Some(iso3)));
         }
         let datasets = format!(
             "{root}/datasets?filter=language:{tag}&limit={page}{}",
             expand(DATASET_FIELDS)
         );
-        for info in list_all(agent, datasets, token, max_per_tag)? {
+        for info in list_all(agent, datasets, max_per_tag)? {
             records.push(normalise("dataset", &info, Some(iso3)));
         }
         sleep(Duration::from_millis(200));
@@ -342,7 +401,6 @@ pub fn fetch(
     iso3_codes: &[String],
     out: impl AsRef<Path>,
     max_per_tag: usize,
-    token: Option<&str>,
     fresh: bool,
 ) -> Result<FetchReport> {
     let out = out.as_ref();
@@ -373,7 +431,7 @@ pub fn fetch(
             skipped_done += 1;
             continue;
         }
-        match fetch_language(&agent, iso3, max_per_tag, token) {
+        match fetch_language(&agent, iso3, max_per_tag) {
             Ok(records) => {
                 let n = records.len();
                 for rec in records {
@@ -410,11 +468,19 @@ pub fn fetch(
     })
 }
 
+/// Why a referenced repo couldn't be fetched. Requests are unauthenticated, and Hugging Face
+/// answers those with 401 for repos that don't exist as well as for private ones (it doesn't
+/// reveal which private repos exist). Gated repos' metadata is public, so gating isn't a
+/// cause here. Either way the repo isn't public, which is all the atlas can use.
 fn unavailable_reason(e: &anyhow::Error) -> String {
     match e.downcast_ref::<ureq::Error>() {
-        Some(ureq::Error::StatusCode(401)) => "gated or private (401)".to_string(),
+        Some(ureq::Error::StatusCode(401)) => {
+            "not public: deleted, renamed or private (401)".to_string()
+        }
         Some(ureq::Error::StatusCode(403)) => "access denied (403)".to_string(),
-        Some(ureq::Error::StatusCode(404)) => "not found, deleted or renamed (404)".to_string(),
+        Some(ureq::Error::StatusCode(404)) => {
+            "not found: deleted, renamed or private (404)".to_string()
+        }
         _ => format!("{e:#}"),
     }
 }
@@ -428,13 +494,9 @@ pub struct ResolveReport {
 
 /// Fetch base models and training datasets that are referenced but missing, so licence
 /// inheritance can be checked. Follows base models until none are missing (up to
-/// `max_rounds`). IDs that fail once (deleted, renamed, private or gated) aren't requested
+/// `max_rounds`). IDs that fail once (deleted, renamed or private) aren't requested
 /// again; they stay as stubs and the queries report them as INCOMPLETE.
-pub fn resolve_lineage(
-    path: impl AsRef<Path>,
-    max_rounds: usize,
-    token: Option<&str>,
-) -> Result<ResolveReport> {
+pub fn resolve_lineage(path: impl AsRef<Path>, max_rounds: usize) -> Result<ResolveReport> {
     let path = path.as_ref();
     let agent = ureq::Agent::new_with_defaults();
     let mut records: BTreeMap<(String, String), Json> = read_jsonl(path)?
@@ -456,12 +518,18 @@ pub fn resolve_lineage(
             }
         }
         missing.retain(|k| !records.contains_key(k) && !unavailable.contains(k));
+        // Base-model references that can't be repo IDs are never requested.
+        for k in missing.iter().filter(|(_, id)| !is_repo_id(id)) {
+            eprintln!("  unavailable {} {}: not a Hugging Face repo ID", k.0, k.1);
+            unavailable.insert(k.clone());
+        }
+        missing.retain(|(_, id)| is_repo_id(id));
         if missing.is_empty() {
             break;
         }
         for (kind, id) in missing {
             let url = format!("{}/{}s/{id}", api(), kind);
-            match get_json(&agent, &url, token) {
+            match get_json(&agent, &url) {
                 Ok(info) => {
                     records.insert((kind.clone(), id), normalise(&kind, &info, None));
                     if kind == "model" {
@@ -551,6 +619,7 @@ pub fn load_records(store: &mut Store, records: &[Json]) -> Result<LoadReport> {
         .map(|mut r| {
             let id = r["license"]["id"].as_str().map(String::from);
             r["license"] = classify(id.as_deref()).to_json();
+            sanitize_refs(&mut r);
             r
         })
         .collect();
@@ -576,6 +645,47 @@ pub fn load(store: &mut Store, jsonl: impl AsRef<Path>) -> Result<LoadReport> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repo_ids() {
+        for ok in [
+            "squad",
+            "google/fleurs",
+            "Sunbird/salt",
+            "mozilla-foundation/common_voice_17_0",
+            "jq/whisper-large-v3-salt-plus-xog-myx-kin-swa",
+            "a/model.v2",
+        ] {
+            assert!(is_repo_id(ok), "{ok}");
+        }
+        for bad in [
+            "datasets/amoral-r1.json",
+            "datasets/foo",
+            "data/train.jsonl",
+            "train.csv",
+            "https://example.com/x",
+            "./local",
+            "a/b/c",
+            "",
+            "a b/c",
+        ] {
+            assert!(!is_repo_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn local_files_are_not_loaded_as_datasets() {
+        let rec = normalise(
+            "model",
+            &json!({
+                "id": "a/m", "tags": ["dataset:datasets/train.jsonl", "dataset:google/fleurs", "license:mit"],
+                "cardData": { "language": ["lg"] }
+            }),
+            None,
+        );
+        assert_eq!(rec["trained_on"], json!(["google/fleurs"]));
+        assert_eq!(rec["unresolvable_refs"], json!(["datasets/train.jsonl"]));
+    }
 
     #[test]
     fn refetched_record_replaces_metadata_and_unions_languages() {
