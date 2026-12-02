@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "lingua-atlas": {
+      "type": "stdio",
+      "command": "${HOME}/.local/bin/relate",
+      "args": [
+        "serve",
+        "--mcp",
+        "stdio",
+        "--database",
+        "./data/atlas.rl",
+        "--read-only"
+      ]
+    }
+  }
+}

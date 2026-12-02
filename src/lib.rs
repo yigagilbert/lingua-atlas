@@ -6,7 +6,9 @@ pub mod db;
 pub mod glottolog;
 pub mod huggingface;
 pub mod licenses;
+pub mod linguameta;
 pub mod queries;
 
 pub const DEFAULT_STORE: &str = "data/atlas.rl";
 pub const DEFAULT_HF: &str = "data/raw/hf.jsonl";
+pub const DEFAULT_SPEAKERS: &str = "data/raw/linguameta.tsv";

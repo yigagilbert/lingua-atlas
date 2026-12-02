@@ -14,7 +14,7 @@
 //! coverage.
 
 use anyhow::Result;
-use serde_json::Value as Json;
+use serde_json::{json, Value as Json};
 
 use crate::db::{Row, Store};
 
@@ -89,13 +89,18 @@ LIMIT 15
 /// A targeted model counts as commercial only if its base-model chain is CLEAR.
 /// Publishers (the HF namespace) are counted too, so one author's experiment sweep reads as one.
 /// For speech tasks, sign languages are left out (`$speech`).
+///
+/// Also returned: `speakers_in_country` (LinguaMeta figure on this country's `SPOKEN_IN`
+/// edge, or null), `speakers_total` (LinguaMeta, all countries) and `description_level`
+/// (Glottolog `med`). These don't affect the status.
 pub const GAPS: &str = r#"
-MATCH (:Country {code: $country})<-[:SPOKEN_IN]-(l:Language)
+MATCH (:Country {code: $country})<-[sp:SPOKEN_IN]-(l:Language)
 WHERE NOT ($speech AND l.family = 'sign1238')
 OPTIONAL MATCH (a)-[:COVERS]->(l)
 WHERE EXISTS { (a)-[:FOR_TASK]->(:Task {name: $task}) }
-WITH l, a, coalesce(a:Model AND a.language_count <= $max_langs, false) AS targeted
-WITH l,
+WITH l, sp.speakers AS speakers_in_country, a,
+     coalesce(a:Model AND a.language_count <= $max_langs, false) AS targeted
+WITH l, speakers_in_country,
      count(DISTINCT CASE WHEN targeted THEN a.id END) AS targeted_models,
      count(DISTINCT CASE WHEN targeted THEN split(a.id, '/')[0] END) AS targeted_publishers,
      count(DISTINCT CASE WHEN targeted AND a.base_verdict = 'CLEAR' THEN a.id END) AS commercial_clear,
@@ -112,9 +117,59 @@ RETURN l.name AS language, l.glottocode AS glottocode, l.iso AS iso,
          WHEN commercial_clear > 0 THEN 'COVERED'
          WHEN unverified > 0 THEN 'INCOMPLETE'
          ELSE 'NON_COMMERCIAL_ONLY'
-       END AS status
+       END AS status,
+       speakers_in_country, l.speakers_total AS speakers_total,
+       l.description_level AS description_level
 ORDER BY commercial_clear, unverified, targeted_publishers, targeted_models, all_models,
          datasets, language
+"#;
+
+/// Q1b. Data-ready gaps: languages of a country with no targeted model whose base-model chain
+/// is CLEAR for the task, but with at least one targeted dataset for the task
+/// (`language_count <= $max_langs`) whose licence allows commercial use. Someone could train
+/// a commercially usable model from public data today.
+///
+/// `status` is the language's GAPS status, recomputed here with the same rules so the query
+/// stands alone (no CALL subquery, which Relate's MCP `read_cypher` refuses). A data-ready
+/// language always has a dataset and no CLEAR targeted model, so only DATA_ONLY,
+/// MULTILINGUAL_ONLY, INCOMPLETE and NON_COMMERCIAL_ONLY can occur. Datasets are listed most-downloaded first. Datasets with an unknown licence
+/// count as `other_datasets`, never as commercial. For speech tasks, sign languages are left
+/// out (`$speech`).
+pub const DATA_READY: &str = r#"
+MATCH (:Country {code: $country})<-[sp:SPOKEN_IN]-(l:Language)
+WHERE NOT ($speech AND l.family = 'sign1238')
+  AND NOT EXISTS {
+    MATCH (l)<-[:COVERS]-(m:Model)-[:FOR_TASK]->(:Task {name: $task})
+    WHERE m.language_count <= $max_langs AND m.base_verdict = 'CLEAR'
+  }
+MATCH (l)<-[:COVERS]-(d:Dataset)-[:FOR_TASK]->(:Task {name: $task})
+WHERE d.language_count <= $max_langs
+OPTIONAL MATCH (d)-[:LICENSED_AS]->(lic:License)
+WITH l, sp, d, coalesce(lic.commercial = true, false) AS commercial
+ORDER BY d.downloads DESC, d.id
+WITH l, sp.speakers AS speakers_in_country,
+     collect(DISTINCT CASE WHEN commercial THEN d.id END) AS commercial_ids,
+     count(DISTINCT CASE WHEN NOT commercial THEN d.id END) AS other_datasets
+WHERE size(commercial_ids) > 0
+OPTIONAL MATCH (m:Model)-[:COVERS]->(l)
+WHERE EXISTS { (m)-[:FOR_TASK]->(:Task {name: $task}) }
+WITH l, speakers_in_country, commercial_ids, other_datasets,
+     count(DISTINCT m.id) AS all_models,
+     count(DISTINCT CASE WHEN m.language_count <= $max_langs THEN m.id END) AS targeted_models,
+     count(DISTINCT CASE WHEN m.language_count <= $max_langs AND m.base_verdict = 'INCOMPLETE'
+                         THEN m.id END) AS unverified
+WITH l, speakers_in_country, commercial_ids, other_datasets,
+     CASE
+       WHEN all_models = 0 THEN 'DATA_ONLY'
+       WHEN targeted_models = 0 THEN 'MULTILINGUAL_ONLY'
+       WHEN unverified > 0 THEN 'INCOMPLETE'
+       ELSE 'NON_COMMERCIAL_ONLY'
+     END AS status
+RETURN l.name AS language, l.glottocode AS glottocode, status,
+       size(commercial_ids) AS commercial_datasets, commercial_ids[0..5] AS example_datasets,
+       other_datasets, speakers_in_country, l.description_level AS description_level
+ORDER BY speakers_in_country IS NULL, speakers_in_country DESC, commercial_datasets DESC,
+         language
 "#;
 
 /// Q2. Closest related languages (Glottolog tree distance) that have targeted models for a
@@ -268,4 +323,81 @@ pub fn data_verdict(rows: &[Row]) -> &'static str {
         return "INCOMPLETE";
     }
     "CLEAR"
+}
+
+/// GAPS statuses in the order the summary reports them.
+pub const STATUSES: &[&str] = &[
+    "COVERED",
+    "INCOMPLETE",
+    "NON_COMMERCIAL_ONLY",
+    "MULTILINGUAL_ONLY",
+    "DATA_ONLY",
+    "NOTHING",
+];
+
+/// Sum of a column over the rows where it is a number. Nulls are skipped, not replaced.
+fn sum(rows: &[&Row], key: &str) -> i64 {
+    rows.iter().filter_map(|r| r[key].as_i64()).sum()
+}
+
+/// Status counts per country and threshold (the tables in docs/findings.md), plus speaker
+/// sums and data-ready counts.
+///
+/// Columns: `country`, `max_langs`, `languages`, `listed`, one count per status; then
+/// `with_speaker_figure` (languages with a LinguaMeta figure for that country),
+/// `<status>_speakers` (sum of `speakers_in_country` over languages that have one), `ready`
+/// and `ready_speakers` ([`DATA_READY`]). Total population is never used in place of a
+/// missing country figure.
+pub fn summary(
+    store: &mut Store,
+    countries: &[String],
+    thresholds: &[i64],
+    task: &str,
+) -> Result<Vec<Row>> {
+    let mut out = Vec::new();
+    for country in countries {
+        let country = country.trim().to_uppercase();
+        for &threshold in thresholds {
+            let params = json!({ "country": country, "task": task,
+                                 "max_langs": threshold, "speech": is_speech_task(task) });
+            let rows = store.rows(GAPS, params.clone())?;
+            let ready = store.rows(DATA_READY, params)?;
+            let with_status = |status: &str| -> Vec<&Row> {
+                rows.iter().filter(|r| r["status"] == status).collect()
+            };
+            let listed = rows
+                .iter()
+                .filter(|r| r["all_models"].as_i64().unwrap_or(0) > 0)
+                .count();
+            let mut row = Row::new();
+            row.insert("country".into(), json!(country));
+            row.insert("max_langs".into(), json!(threshold));
+            row.insert("languages".into(), json!(rows.len()));
+            row.insert("listed".into(), json!(listed));
+            for status in STATUSES {
+                row.insert(status.to_lowercase(), json!(with_status(status).len()));
+            }
+            let with_figure = rows
+                .iter()
+                .filter(|r| r["speakers_in_country"].is_i64())
+                .count();
+            row.insert("with_speaker_figure".into(), json!(with_figure));
+            for status in STATUSES {
+                row.insert(
+                    format!("{}_speakers", status.to_lowercase()),
+                    json!(sum(&with_status(status), "speakers_in_country")),
+                );
+            }
+            row.insert("ready".into(), json!(ready.len()));
+            row.insert(
+                "ready_speakers".into(),
+                json!(sum(
+                    &ready.iter().collect::<Vec<_>>(),
+                    "speakers_in_country"
+                )),
+            );
+            out.push(row);
+        }
+    }
+    Ok(out)
 }

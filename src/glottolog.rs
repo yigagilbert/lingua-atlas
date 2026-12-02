@@ -4,8 +4,11 @@
 //! `--glottolog` at its `cldf/` directory.
 //!
 //! Creates:
-//! - `(:Languoid {glottocode, name, level, iso, macroarea, lat, lon, endangerment, family})`,
-//!   where `family` is the top-level family glottocode (the languoid itself if top-level);
+//! - `(:Languoid {glottocode, name, level, iso, macroarea, lat, lon, endangerment, family,
+//!   description_level})`, where `family` is the top-level family glottocode (the languoid
+//!   itself if top-level) and `description_level` is Glottolog's most extensive description
+//!   (`med`: `long_grammar`, `grammar`, `grammar_sketch`, `phonology_or_text`,
+//!   `wordlist_or_less`);
 //!   `:Language` is added for level = "language"
 //! - `(:Languoid)-[:CHILD_OF]->(:Languoid)`: parent in the classification
 //! - `(:Languoid)-[:SPOKEN_IN]->(:Country {code, name})`
@@ -22,7 +25,8 @@ const UPSERT_LANGUOIDS: &str = "
 UNWIND $rows AS r
 MERGE (n:Languoid {glottocode: r.glottocode})
 SET n.name = r.name, n.level = r.level, n.iso = r.iso, n.macroarea = r.macroarea,
-    n.lat = r.lat, n.lon = r.lon, n.endangerment = r.endangerment, n.family = r.family
+    n.lat = r.lat, n.lon = r.lon, n.endangerment = r.endangerment, n.family = r.family,
+    n.description_level = r.description_level
 FOREACH (_ IN CASE WHEN r.level = 'language' THEN [1] ELSE [] END | SET n:Language)
 ";
 
@@ -51,6 +55,8 @@ struct Values {
     parent: HashMap<String, String>,
     root: HashMap<String, String>,
     endangerment: HashMap<String, String>,
+    /// Most extensive description (`med`), as Glottolog's code name without the prefix.
+    description: HashMap<String, String>,
 }
 
 fn read_values(dir: &Path) -> Result<Values> {
@@ -74,6 +80,7 @@ fn read_values(dir: &Path) -> Result<Values> {
         parent: HashMap::new(),
         root: HashMap::new(),
         endangerment: HashMap::new(),
+        description: HashMap::new(),
     };
     for record in reader.records() {
         let record = record?;
@@ -88,6 +95,10 @@ fn read_values(dir: &Path) -> Result<Values> {
             "aes" if !record[code].is_empty() => {
                 let status = record[code].trim_start_matches("aes-").to_string();
                 out.endangerment.insert(record[lang].to_string(), status);
+            }
+            "med" if !record[code].is_empty() => {
+                let level = record[code].trim_start_matches("med-").to_string();
+                out.description.insert(record[lang].to_string(), level);
             }
             _ => {}
         }
@@ -159,6 +170,7 @@ pub fn load(
             "lat": float(&r[lat]),
             "lon": float(&r[lon]),
             "endangerment": values.endangerment.get(&code),
+            "description_level": values.description.get(&code),
             "family": values.root.get(&code).unwrap_or(&code),
         }));
         for cc in r[countries].split(';').filter(|c| !c.is_empty()) {
