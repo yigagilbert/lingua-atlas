@@ -51,6 +51,9 @@ read. In-memory mode would throw the build away on exit.
 Full schema: [`docs/schema.md`](docs/schema.md). The Cypher behind every command is in
 [`src/queries.rs`](src/queries.rs).
 
+**Results** for Uganda, Kenya and Tanzania, with method and threshold sensitivity:
+[`docs/findings.md`](docs/findings.md).
+
 ## Setup
 
 Requires Rust 1.99+ (`rustup update stable`), which the `relate` crate requires.
