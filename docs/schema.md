@@ -10,7 +10,7 @@ Give this file to an agent that queries the atlas over MCP.
 | `Language` | | extra label on every `Languoid` with `level = 'language'` |
 | `Country` | `code` (ISO 3166 alpha-2) | `name` |
 | `Model` | `id` (Hugging Face repo id) | `url`, `downloads`, `likes`, `last_modified`, `stub`, `language_count`, `base_verdict`, `chain_issue`, `chain_issue_at` |
-| `Dataset` | `id` (Hugging Face repo id, or the name a model card gave) | `url`, `downloads`, `likes`, `last_modified`, `stub`, `language_count`, `source` (`'model-index'` on stubs created from evaluation results) |
+| `Dataset` | `id` (Hugging Face repo id, or the name a model card gave) | `url`, `downloads`, `likes`, `last_modified`, `stub`, `language_count`, `source` (`'model-index'` on stubs created from evaluation results), `caveat`, `caveat_note`, `caveat_source`, `caveat_checked` (curated; see below) |
 | `Task` | `name` | e.g. `asr`, `tts`, `mt`, `speech-to-speech`, `language-modelling` |
 | `License` | `id` | `commercial` (true / false / null), `derivatives` (true / false / null), `family` (`permissive`, `copyleft`, `no-derivatives`, `restricted-use`, `non-commercial`, `unknown`) |
 
@@ -58,6 +58,25 @@ don't; never substitute `speakers_total` for a missing country figure.
 
 All Hugging Face data is fetched without authentication: the store holds only public
 metadata.
+
+### Curated dataset caveats
+
+`data/curation/dataset_caveats.tsv` (columns `dataset_id`, `caveat`, `note`, `source_url`,
+`checked`) is curated by the author: each row cites a public page and the date it was
+checked. `atlas build ... --caveats <tsv>` copies each row onto its Dataset as `caveat`,
+`caveat_note`, `caveat_source` and `caveat_checked`; the build reports how many rows matched
+and fails if any row names a dataset that isn't in the store. The properties are missing on
+every other dataset. Codes:
+
+- `rehosted_restricted`: a re-upload whose licence label drops the original's terms (e.g.
+  the original's terms forbid re-hosting it).
+- `not_training_data`: the repository holds evaluation outputs, not training data.
+
+A caveat never changes a licence, a status or `commercial_datasets`. `atlas ready` adds two
+columns: `dataset_caveats` (the counted commercial datasets that carry a caveat, as
+`id: caveat`) and `verified_commercial_datasets` (the commercial datasets with none).
+`summary` adds `ready_verified`: data-ready languages with at least one verified commercial
+dataset.
 
 ## Relationships
 
@@ -141,7 +160,12 @@ with `evaluated_clear > 0`.
 - Hugging Face language tags are self-reported by authors. Say so when it matters.
 - Data-ready: a language with no targeted `CLEAR` model but a targeted dataset
   (`d.language_count <= 100`) whose `License.commercial = true`. A null licence is never
-  commercial.
+  commercial. When recommending a dataset, state its `caveat` if it has one; a caveated
+  dataset doesn't count as verified commercial data.
+- Highest-leverage fix (`atlas leverage`): targeted `INCOMPLETE`/`BLOCKED` models covering
+  the country's languages, grouped by `chain_issue_at`. A model adds languages only when
+  that link is the only issue in its chain; a language counts only if no `CLEAR` targeted
+  model covers it yet. It assumes the fixed link's own unseen chain is clean.
 - Evaluation results are self-reported and measured on different datasets, splits and text
   normalisations: don't rank models across rows, compare values only within one dataset,
   split, metric and scale, and never read a missing result as a bad model.

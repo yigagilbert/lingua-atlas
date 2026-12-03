@@ -49,6 +49,10 @@ enum Command {
         /// Model-card evaluation results written by fetch-evals (needs --hf)
         #[arg(long)]
         evals: Option<String>,
+        /// Curated dataset caveats, e.g. data/curation/dataset_caveats.tsv (needs --hf).
+        /// Fails if a row names a dataset that isn't in the store
+        #[arg(long)]
+        caveats: Option<String>,
         /// Also load dialect-level languoids (as Languoid nodes, not Language)
         #[arg(long)]
         dialects: bool,
@@ -101,6 +105,14 @@ enum Command {
     /// Data-ready gaps: languages with no commercially CLEAR targeted model but at least one
     /// targeted dataset whose licence allows commercial use
     Ready {
+        #[arg(long)]
+        country: String,
+        #[arg(long, default_value = "asr")]
+        task: String,
+    },
+    /// Highest-leverage fix: chain links that keep a country's targeted models from being
+    /// CLEAR, ranked by how many languages would become COVERED if that link were CLEAR
+    Leverage {
         #[arg(long)]
         country: String,
         #[arg(long, default_value = "asr")]
@@ -179,6 +191,7 @@ fn main() -> Result<()> {
             hf,
             speakers,
             evals,
+            caveats,
             dialects,
         } => {
             let started = Instant::now();
@@ -188,6 +201,7 @@ fn main() -> Result<()> {
                 hf.as_deref(),
                 speakers.as_deref(),
                 evals.as_deref(),
+                caveats.as_deref(),
                 dialects,
             )?;
             println!("glottolog: {:?}", report.glottolog);
@@ -199,6 +213,12 @@ fn main() -> Result<()> {
                 println!(
                     "base-model chain verdicts: {}",
                     Json::Array(report.verdicts.iter().cloned().map(Json::Object).collect())
+                );
+            }
+            if let Some(c) = &report.caveats {
+                println!(
+                    "dataset caveats: {} rows, {} matched a dataset in the store",
+                    c.rows, c.matched
                 );
             }
             if let Some(e) = &report.evals {
@@ -326,6 +346,11 @@ fn query(store_path: &str, as_json: bool, max_langs: i64, command: &Command) -> 
         )?,
         Command::Ready { country, task } => store.rows(
             queries::DATA_READY,
+            json!({ "country": country.to_uppercase(), "task": task,
+                    "max_langs": max_langs, "speech": speech(task) }),
+        )?,
+        Command::Leverage { country, task } => store.rows(
+            queries::LEVERAGE,
             json!({ "country": country.to_uppercase(), "task": task,
                     "max_langs": max_langs, "speech": speech(task) }),
         )?,

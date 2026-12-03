@@ -90,6 +90,7 @@ To type `atlas` instead of `./target/release/atlas`, run `cargo install --path .
 ./target/release/atlas transfer --country UG --task asr --commercial
 ./target/release/atlas ready --country UG --task asr           # data-ready gaps: usable data, no usable model
 ./target/release/atlas evals lug --task asr                    # self-reported WER/CER of the models covering Luganda
+./target/release/atlas leverage --country UG --task asr        # which single chain fix would add the most languages
 ./target/release/atlas lineage Sunbird/asr-mms-salt            # BLOCKED: non-commercial base model
 ./target/release/atlas lineage Sunbird/asr-whisper-large-v3-salt   # INCOMPLETE: a base declares no licence
 ./target/release/atlas summary                                 # status tables, speaker sums, data-ready counts
@@ -148,7 +149,15 @@ least one targeted dataset for it (at most `--max-langs` languages) whose licenc
 commercial use, sorted by speakers in the country, then by number of such datasets. It
 shows the current `gaps` status, up to five dataset IDs (most downloaded first), the count
 of other targeted datasets (non-commercial or unknown licence) and the description level.
-`summary` adds `ready` and `ready_speakers`.
+`dataset_caveats` lists counted datasets with a curated caveat (see
+[`data/SOURCES.md`](data/SOURCES.md)), and `verified_commercial_datasets` counts those
+without one. `summary` adds `ready`, `ready_speakers` and `ready_verified` (data-ready
+languages with at least one commercial dataset that has no caveat).
+
+**Highest-leverage fix.** `leverage` groups the targeted `INCOMPLETE` and `BLOCKED` models
+for a country's languages by the chain link that holds them back (`chain_issue_at`) and
+counts the languages that would gain a `CLEAR` targeted model if that link alone were
+fixed.
 
 **Transfer.** `transfer` lists languages without a targeted model and ranks each by its
 nearest relative that has one (tree distance through the nearest common ancestor). With
@@ -167,13 +176,14 @@ nearest relative that has one (tree distance through the nearest common ancestor
 | `transfer` | `--country` (required), `--task` (`asr`), `--max-distance` (6), `--commercial` |
 | `ready` | `--country` (required), `--task` (`asr`) |
 | `evals <lang>` | `--task` (`asr`) |
+| `leverage` | `--country` (required), `--task` (`asr`) |
 | `lineage <model-id>` | none |
 | `summary` | `--countries` (`UG,KE,TZ`), `--thresholds` (`10,50,100,200`), `--task` (`asr`) |
 | `find <text>` | none; matches Glottolog primary names, ISO 639-3 codes and glottocodes |
 | `query <cypher>` | none; the store is opened read-only |
 | `stats` | none |
 | `digest` | none; SHA-256 of the store's content (see below) |
-| `build` | `--glottolog` (required), `--hf`, `--speakers`, `--evals` (needs `--hf`), `--dialects` |
+| `build` | `--glottolog` (required), `--hf`, `--speakers`, `--evals` (needs `--hf`), `--caveats` (needs `--hf`), `--dialects` |
 | `extract-linguameta` | `--from` (required: `url-nlp/linguameta/data`), `--out` (`data/raw/linguameta.tsv`) |
 | `fetch-hf` | `--countries` (required), `--out` (`data/raw/hf.jsonl`), `--limit` (5000 per tag), `--fresh`, `--resolve-lineage` |
 | `fetch-evals` | `--task` (`asr`), `--out` (`data/raw/evals.jsonl`), `--fresh`; the global `--max-langs` picks the models |
@@ -189,11 +199,12 @@ Task names are normalised from Hugging Face pipeline tags: `asr`
 ```bash
 git clone --depth 1 --branch v5.4 https://github.com/glottolog/glottolog-cldf ../glottolog-cldf
 ./target/release/atlas build --glottolog ../glottolog-cldf/cldf --hf data/raw/hf.jsonl \
-  --speakers data/raw/linguameta.tsv --evals data/raw/evals.jsonl
+  --speakers data/raw/linguameta.tsv --evals data/raw/evals.jsonl \
+  --caveats data/curation/dataset_caveats.tsv
 ```
 
-That reproduces the content of `data/atlas.rl` offline from the pinned Glottolog release and the committed
-Hugging Face and LinguaMeta snapshots. The build prints how many LinguaMeta entries matched
+That reproduces the content of `data/atlas.rl` offline from the pinned Glottolog release, the committed
+Hugging Face and LinguaMeta snapshots and the curated dataset caveats. The build prints how many LinguaMeta entries matched
 by glottocode, by ISO code, didn't match or conflicted, and how many country figures had no
 Glottolog `SPOKEN_IN` edge. To regenerate `data/raw/linguameta.tsv` from LinguaMeta itself
 (pinned commit in [`data/SOURCES.md`](data/SOURCES.md)):
@@ -214,7 +225,8 @@ instead. Run
 on the committed store and on your rebuild (`--store path/to/rebuilt.rl`) and compare the
 `sha256` with the digest in [`data/SOURCES.md`](data/SOURCES.md). It hashes a sorted,
 canonical export of every node and relationship with its properties, so equal digests mean
-equal graphs. The input files (`hf.jsonl`, `linguameta.tsv`, `evals.jsonl`) do match their
+equal graphs. The input files (`hf.jsonl`, `linguameta.tsv`, `evals.jsonl`,
+`dataset_caveats.tsv`) do match their
 checksums byte for byte.
 
 To refresh the Hugging Face snapshot (needs a network; `HF_TOKEN` raises rate limits but
@@ -226,7 +238,8 @@ isn't required, `HF_ENDPOINT` points at a mirror):
   --speakers data/raw/linguameta.tsv
 ./target/release/atlas fetch-evals --task asr --max-langs 100 --fresh
 ./target/release/atlas build --glottolog ../glottolog-cldf/cldf --hf data/raw/hf.jsonl \
-  --speakers data/raw/linguameta.tsv --evals data/raw/evals.jsonl
+  --speakers data/raw/linguameta.tsv --evals data/raw/evals.jsonl \
+  --caveats data/curation/dataset_caveats.tsv
 ```
 
 `fetch-evals` reads the model list from the store (non-stub models for the task whose card
@@ -301,7 +314,9 @@ old facts, transfer modes, sign-language exclusion, speaker matching (glottocode
 fallback, no new `SPOKEN_IN` edges), speaker sums that skip missing figures, data-ready
 gaps, description levels and model-card evaluation results (scale, language attribution
 by config or by a single shared dataset language, ambiguous multi-language results, training splits, malformed entries, dataset stubs, BLOCKED models not
-counted), and a content digest that is equal across rebuilds. See [`tests/fixtures/README.md`](tests/fixtures/README.md).
+counted), curated dataset caveats (applied to the right datasets, excluded from
+`ready_verified`, a stale row failing the build), the highest-leverage fix grouping, and a
+content digest that is equal across rebuilds. See [`tests/fixtures/README.md`](tests/fixtures/README.md).
 
 ## Project layout
 
@@ -314,6 +329,7 @@ counted), and a content digest that is equal across rebuilds. See [`tests/fixtur
 | `src/huggingface.rs` | Fetches and normalises Hugging Face metadata, loads it |
 | `src/digest.rs` | Content digest of the store, independent of the file layout |
 | `src/evals.rs` | Fetches model-card evaluation results (`model-index`), normalises and loads them |
+| `src/caveats.rs` | Reads the curated dataset caveats and sets them on datasets |
 | `src/codes.rs` | Maps HF language tags (ISO 639-1/639-3) to Glottolog |
 | `src/licenses.rs` | Classifies licences: commercial use, derivatives, family |
 | `src/queries.rs` | The query pack and the base-chain verdict pass |

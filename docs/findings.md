@@ -222,7 +222,12 @@ All nine depend on three models from one publisher, and the cause in each case i
 metadata, not a restrictive licence. If those chains were published with licences that
 allow commercial use, Uganda's `COVERED` count would rise from 7 to 16. That conditional is
 the point: the gap between 7 and 16 is a documentation gap, and the graph shows exactly
-which links close it.
+which links close it. The single highest-leverage fix (`atlas leverage --country UG --task
+asr`) is `huwenjie333/whisper-v3-ft-af51-0903`: made public with a licence allowing
+commercial use and derivatives, it would move all nine languages to `COVERED`, since
+SunflowerASR-51 covers all nine, while licensing either Sunbird whisper model would move
+two (Lugbara, Teso). The risk is that huwenjie333's own base, unseen today, proves
+non-commercial, which would leave the nine `NON_COMMERCIAL_ONLY` instead.
 
 ## 5. Fragility
 
@@ -448,7 +453,10 @@ carry the original's conditions. MDC's terms prohibit re-hosting, and this copy 
 hosted on Hugging Face. Treat the
 nine pairs that depend on it as unverified. The data may still be usable by downloading it
 from MDC under MDC's terms; the atlas sees only Hugging Face, so it can't count that route.
-(Public pages only; checked 2 December 2026; not legal advice.)
+(Public pages only; checked 2 December 2026; not legal advice.) This caveat is now recorded
+in the graph (`Dataset.caveat = 'rehosted_restricted'`, from
+`data/curation/dataset_caveats.tsv`), and `ready_verified` in `atlas summary`, which leaves
+out caveated datasets, reproduces the 15 (6, 5 and 4).
 
 The datasets' licences (`atlas query` over `LICENSED_AS`): CC0-1.0 (the Peacockery set),
 CC-BY-4.0 (KenCorpus, Gusii, Afrivoice, Sukuma corpus, Sukuma-Voices, waxalnet), Apache-2.0
