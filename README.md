@@ -1,7 +1,29 @@
-# Lingua Atlas
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo-light.svg" alt="Lingua Atlas" width="368">
+  </picture>
+</h1>
 
-**Which of the world's languages does AI actually serve, under which licence, and what is the
-fastest route to serving the ones it doesn't?**
+<p align="center">
+  <b>Which of the world's languages does AI actually serve, under which licence, and what is
+  the fastest route to serving the ones it doesn't?</b>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/globe-still.webp">
+    <img src="docs/assets/globe.webp" width="100%"
+         alt="A slowly turning globe of 8,312 dots, one for each Glottolog language at its published coordinates. Around East Africa, the 234 plotted languages of Uganda, Kenya and Tanzania are coloured by speech-recognition status: 18 covered by a commercially usable model, 9 whose models have an incomplete licence chain, and 207 with no targeted, commercially usable model.">
+  </picture>
+</p>
+
+<p align="center">
+  <sub>Every dot is a Glottolog language at its published coordinates. Colours come from
+  <code>atlas gaps --task asr</code> (threshold 100) for Uganda, Kenya and Tanzania; 10 of
+  their 244 languages have no coordinates and aren't drawn. Rendered from the store by
+  <a href="scripts/render_globe.py"><code>scripts/render_globe.py</code></a>.</sub>
+</p>
 
 Lingua Atlas connects the Glottolog family tree of 8,600+ languages to the models and datasets
 published for them on Hugging Face, in one Relate graph file. It answers questions that need
@@ -334,6 +356,9 @@ content digest that is equal across rebuilds. See [`tests/fixtures/README.md`](t
 | `src/licenses.rs` | Classifies licences: commercial use, derivatives, family |
 | `src/queries.rs` | The query pack and the base-chain verdict pass |
 | `src/main.rs` | The `atlas` command line |
+| `scripts/mcp_smoke.py` | Checks the MCP server and the agent recipes against the CLI |
+| `scripts/render_globe.py` | Renders the README globe from Glottolog coordinates and `atlas gaps` |
+| `docs/assets/` | Logos (light and dark) and the globe animation |
 
 ## Limitations
 
