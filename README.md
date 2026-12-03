@@ -89,6 +89,7 @@ To type `atlas` instead of `./target/release/atlas`, run `cargo install --path .
 ./target/release/atlas transfer --country UG --task asr        # gaps ranked by nearest resourced relative
 ./target/release/atlas transfer --country UG --task asr --commercial
 ./target/release/atlas ready --country UG --task asr           # data-ready gaps: usable data, no usable model
+./target/release/atlas evals lug --task asr                    # self-reported WER/CER of the models covering Luganda
 ./target/release/atlas lineage Sunbird/asr-mms-salt            # BLOCKED: non-commercial base model
 ./target/release/atlas lineage Sunbird/asr-whisper-large-v3-salt   # INCOMPLETE: a base declares no licence
 ./target/release/atlas summary                                 # status tables, speaker sums, data-ready counts
@@ -165,14 +166,17 @@ nearest relative that has one (tree distance through the nearest common ancestor
 | `nearest <lang>` | `--task` (`asr`), `-k` (10), `--commercial` |
 | `transfer` | `--country` (required), `--task` (`asr`), `--max-distance` (6), `--commercial` |
 | `ready` | `--country` (required), `--task` (`asr`) |
+| `evals <lang>` | `--task` (`asr`) |
 | `lineage <model-id>` | none |
 | `summary` | `--countries` (`UG,KE,TZ`), `--thresholds` (`10,50,100,200`), `--task` (`asr`) |
 | `find <text>` | none; matches Glottolog primary names, ISO 639-3 codes and glottocodes |
 | `query <cypher>` | none; the store is opened read-only |
 | `stats` | none |
-| `build` | `--glottolog` (required), `--hf`, `--speakers`, `--dialects` |
+| `digest` | none; SHA-256 of the store's content (see below) |
+| `build` | `--glottolog` (required), `--hf`, `--speakers`, `--evals` (needs `--hf`), `--dialects` |
 | `extract-linguameta` | `--from` (required: `url-nlp/linguameta/data`), `--out` (`data/raw/linguameta.tsv`) |
 | `fetch-hf` | `--countries` (required), `--out` (`data/raw/hf.jsonl`), `--limit` (5000 per tag), `--fresh`, `--resolve-lineage` |
+| `fetch-evals` | `--task` (`asr`), `--out` (`data/raw/evals.jsonl`), `--fresh`; the global `--max-langs` picks the models |
 
 Task names are normalised from Hugging Face pipeline tags: `asr`
 (automatic-speech-recognition), `tts` (text-to-speech, text-to-audio), `mt` (translation),
@@ -185,10 +189,10 @@ Task names are normalised from Hugging Face pipeline tags: `asr`
 ```bash
 git clone --depth 1 --branch v5.4 https://github.com/glottolog/glottolog-cldf ../glottolog-cldf
 ./target/release/atlas build --glottolog ../glottolog-cldf/cldf --hf data/raw/hf.jsonl \
-  --speakers data/raw/linguameta.tsv
+  --speakers data/raw/linguameta.tsv --evals data/raw/evals.jsonl
 ```
 
-That reproduces `data/atlas.rl` offline from the pinned Glottolog release and the committed
+That reproduces the content of `data/atlas.rl` offline from the pinned Glottolog release and the committed
 Hugging Face and LinguaMeta snapshots. The build prints how many LinguaMeta entries matched
 by glottocode, by ISO code, didn't match or conflicted, and how many country figures had no
 Glottolog `SPOKEN_IN` edge. To regenerate `data/raw/linguameta.tsv` from LinguaMeta itself
@@ -199,6 +203,20 @@ Glottolog `SPOKEN_IN` edge. To regenerate `data/raw/linguameta.tsv` from LinguaM
 ``` Every build starts from an empty store, writes
 `data/atlas.building.rl`, and replaces `data/atlas.rl` only if it succeeds.
 
+**Verify a rebuild.** The rebuilt `.rl` file won't match `data/CHECKSUMS.sha256` byte for
+byte: Relate's storage layout differs between builds of the same inputs. Compare content
+instead. Run
+
+```bash
+./target/release/atlas digest
+```
+
+on the committed store and on your rebuild (`--store path/to/rebuilt.rl`) and compare the
+`sha256` with the digest in [`data/SOURCES.md`](data/SOURCES.md). It hashes a sorted,
+canonical export of every node and relationship with its properties, so equal digests mean
+equal graphs. The input files (`hf.jsonl`, `linguameta.tsv`, `evals.jsonl`) do match their
+checksums byte for byte.
+
 To refresh the Hugging Face snapshot (needs a network; `HF_TOKEN` raises rate limits but
 isn't required, `HF_ENDPOINT` points at a mirror):
 
@@ -206,7 +224,17 @@ isn't required, `HF_ENDPOINT` points at a mirror):
 ./target/release/atlas fetch-hf --countries UG,KE,TZ,RW,SS,CD --fresh --resolve-lineage
 ./target/release/atlas build --glottolog ../glottolog-cldf/cldf --hf data/raw/hf.jsonl \
   --speakers data/raw/linguameta.tsv
+./target/release/atlas fetch-evals --task asr --max-langs 100 --fresh
+./target/release/atlas build --glottolog ../glottolog-cldf/cldf --hf data/raw/hf.jsonl \
+  --speakers data/raw/linguameta.tsv --evals data/raw/evals.jsonl
 ```
+
+`fetch-evals` reads the model list from the store (non-stub models for the task whose card
+lists at most `--max-langs` languages), so build once without `--evals` after a new
+`fetch-hf`. It makes one public request per model
+(`/api/models/{id}?expand=model-index`), keeps progress in `data/raw/evals.progress`,
+resumes like `fetch-hf`, records models that are no longer public, and exits with status 2
+if any request keeps failing.
 
 `fetch-hf` saves after every language. Without `--fresh` it *resumes*: languages finished in
 an earlier run are skipped. With `--fresh` it refetches every language and replaces stored
@@ -271,7 +299,9 @@ fixture languages, and **synthetic** Hugging Face records (`example-org/...` IDs
 licence inheritance, a ten-model derivation chain, no-derivatives bases, rebuilds replacing
 old facts, transfer modes, sign-language exclusion, speaker matching (glottocode first, ISO
 fallback, no new `SPOKEN_IN` edges), speaker sums that skip missing figures, data-ready
-gaps and description levels. See [`tests/fixtures/README.md`](tests/fixtures/README.md).
+gaps, description levels and model-card evaluation results (scale, language attribution
+by config or by a single shared dataset language, ambiguous multi-language results, training splits, malformed entries, dataset stubs, BLOCKED models not
+counted), and a content digest that is equal across rebuilds. See [`tests/fixtures/README.md`](tests/fixtures/README.md).
 
 ## Project layout
 
@@ -282,6 +312,8 @@ gaps and description levels. See [`tests/fixtures/README.md`](tests/fixtures/REA
 | `src/glottolog.rs` | Loads the family tree, ISO codes, countries, endangerment and description level |
 | `src/linguameta.rs` | Extracts LinguaMeta speaker figures to TSV and loads them |
 | `src/huggingface.rs` | Fetches and normalises Hugging Face metadata, loads it |
+| `src/digest.rs` | Content digest of the store, independent of the file layout |
+| `src/evals.rs` | Fetches model-card evaluation results (`model-index`), normalises and loads them |
 | `src/codes.rs` | Maps HF language tags (ISO 639-1/639-3) to Glottolog |
 | `src/licenses.rs` | Classifies licences: commercial use, derivatives, family |
 | `src/queries.rs` | The query pack and the base-chain verdict pass |
@@ -290,6 +322,14 @@ gaps and description levels. See [`tests/fixtures/README.md`](tests/fixtures/REA
 ## Limitations
 
 - **Existence, not quality.** The atlas records that a model exists, not how well it works.
+  The only quality signal is the WER/CER an author chose to put on the model card
+  (`atlas evals`, `evaluated_clear`): self-reported, on datasets, splits and text
+  normalisation the author picked, and with a scale (percent or fraction) that is often not
+  stated. A result counts for a language only when its dataset config names the language,
+  or, with no config, when the dataset lists the language and it is the only language the
+  model and the dataset share; never on a training split. Language lists on cards are
+  self-reported, and some don't match the model's name. Results from different rows aren't
+  comparable, and a model with no result isn't a bad model.
 - **Self-reported metadata.** Language, task and licence tags on Hugging Face are written by
   authors and are sometimes wrong or missing.
 - **Licence screening is a triage aid, not legal advice.** Training-data licences are
@@ -341,8 +381,8 @@ Code: Apache-2.0 (see `LICENSE`).
   and `CALL` subqueries, list predicates (`any`). MCP stdio access was tested through
   Relate CLI v1.5.0 with a read-only store (`read_cypher`, `get_schema`); Claude Code config
   loading was checked, with client approval still pending.
-- **Third-party crates:** `clap`, `csv`, `isolang`, `rust_iso3166`, `serde_json`, `ureq`,
-  `anyhow`.
+- **Third-party crates:** `clap`, `csv`, `isolang`, `rust_iso3166`, `serde_json`, `sha2`,
+  `ureq`, `anyhow`.
 - **AI tools:** Claude (Anthropic) was used as a coding and research assistant: it proposed
   the project design, wrote most of the Rust code, tests and documentation, and helped analyse
   outputs. The author chose the direction, ran every build and fetch, checked results against

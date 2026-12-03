@@ -93,6 +93,14 @@ LIMIT 15
 /// Also returned: `speakers_in_country` (LinguaMeta figure on this country's `SPOKEN_IN`
 /// edge, or null), `speakers_total` (LinguaMeta, all countries) and `description_level`
 /// (Glottolog `med`). These don't affect the status.
+///
+/// `evaluated_clear` (also no effect on the status): targeted CLEAR models that report a WER
+/// or CER on their model card for this language, on a split that isn't a training split. A
+/// result is for this language when its `language_iso` (from the dataset config) is this
+/// language's ISO code, or when it has no `language_iso`, its dataset is a fetched
+/// (non-stub) Dataset that COVERS this language, and this is the only language that both
+/// the model and the dataset cover (`dataset_language_iso`, set at build time). Nothing
+/// else counts.
 pub const GAPS: &str = r#"
 MATCH (:Country {code: $country})<-[sp:SPOKEN_IN]-(l:Language)
 WHERE NOT ($speech AND l.family = 'sign1238')
@@ -106,7 +114,12 @@ WITH l, speakers_in_country,
      count(DISTINCT CASE WHEN targeted AND a.base_verdict = 'CLEAR' THEN a.id END) AS commercial_clear,
      count(DISTINCT CASE WHEN targeted AND a.base_verdict = 'INCOMPLETE' THEN a.id END) AS unverified,
      count(DISTINCT CASE WHEN a:Model THEN a.id END) AS all_models,
-     count(DISTINCT CASE WHEN a:Dataset THEN a.id END) AS datasets
+     count(DISTINCT CASE WHEN a:Dataset THEN a.id END) AS datasets,
+     count(DISTINCT CASE WHEN targeted AND a.base_verdict = 'CLEAR' AND EXISTS {
+         MATCH (a)-[r:REPORTS]->(:Dataset)
+         WHERE r.metric IN ['wer', 'cer'] AND NOT coalesce(r.training_split, false)
+           AND (r.language_iso = l.iso OR r.dataset_language_iso = l.iso)
+       } THEN a.id END) AS evaluated_clear
 RETURN l.name AS language, l.glottocode AS glottocode, l.iso AS iso,
        l.endangerment AS endangerment,
        targeted_models, targeted_publishers, commercial_clear, unverified, all_models, datasets,
@@ -119,7 +132,7 @@ RETURN l.name AS language, l.glottocode AS glottocode, l.iso AS iso,
          ELSE 'NON_COMMERCIAL_ONLY'
        END AS status,
        speakers_in_country, l.speakers_total AS speakers_total,
-       l.description_level AS description_level
+       l.description_level AS description_level, evaluated_clear
 ORDER BY commercial_clear, unverified, targeted_publishers, targeted_models, all_models,
          datasets, language
 "#;
@@ -273,6 +286,58 @@ RETURN m.id AS model, m.language_count AS languages, lic.id AS license,
 ORDER BY languages, downloads DESC
 "#;
 
+/// Model-card evaluation results for one language, per covering model, with the model's tier
+/// and base-model chain verdict. A result is shown when its `language_iso` is this language
+/// (`attributed_by = 'config'`) or it has none: then `'dataset covers language'` if its
+/// dataset is a fetched Dataset that COVERS the language and no other language is covered by
+/// both the model and the dataset; `'language ambiguous'` if the dataset COVERS the language
+/// but the model and dataset share another language too; else `'language unknown'`.
+/// Ambiguous and unknown rows are shown, never counted. Results whose config names another
+/// language are left out.
+/// `counts` says whether the row counts toward `evaluated_clear` in GAPS. Rows run per
+/// dataset, WER before CER, then by scale (percent, fraction, unknown) and value, so values
+/// are only ranked against the same metric and scale; `lowest_in_group` marks the lowest
+/// value for that dataset, metric and scale.
+pub const EVALS: &str = r#"
+MATCH (l:Language)
+WHERE l.glottocode = $lang OR l.iso = $lang
+MATCH (m:Model)-[:COVERS]->(l)
+WHERE EXISTS { (m)-[:FOR_TASK]->(:Task {name: $task}) }
+MATCH (m)-[r:REPORTS]->(d:Dataset)
+WHERE r.language_iso = l.iso OR r.language_iso IS NULL
+WITH l, m, r, d,
+     CASE
+       WHEN m.language_count > $max_langs THEN 'broad'
+       WHEN m.language_count <= 10 THEN 'dedicated'
+       ELSE 'regional'
+     END AS tier,
+     CASE
+       WHEN r.language_iso IS NOT NULL THEN 'config'
+       WHEN r.dataset_language_iso = l.iso THEN 'dataset covers language'
+       WHEN coalesce(r.shared_language_count, 0) > 1 AND EXISTS { (d)-[:COVERS]->(l) }
+         THEN 'language ambiguous'
+       ELSE 'language unknown'
+     END AS attributed_by
+WITH d.id AS dataset, r.metric AS metric, r.scale AS scale, min(r.value) AS lowest,
+     collect({dataset_name: r.dataset_name, config: r.config, split: r.split,
+              training_split: coalesce(r.training_split, false), value: r.value,
+              fraction: r.value_fraction, model: m.id, tier: tier,
+              base_verdict: m.base_verdict, attributed_by: attributed_by,
+              verified: r.verified}) AS results
+UNWIND results AS x
+RETURN dataset, x.dataset_name AS dataset_name, x.config AS config, x.split AS split,
+       x.training_split AS training_split, metric, x.value AS value, scale,
+       x.fraction AS fraction, x.value = lowest AS lowest_in_group, x.model AS model,
+       x.tier AS tier, x.base_verdict AS base_verdict, x.attributed_by AS attributed_by,
+       x.verified AS verified,
+       (metric IN ['wer', 'cer'] AND x.tier <> 'broad' AND x.base_verdict = 'CLEAR'
+        AND x.attributed_by IN ['config', 'dataset covers language']
+        AND NOT x.training_split) AS counts
+ORDER BY dataset, CASE metric WHEN 'wer' THEN 0 WHEN 'cer' THEN 1 ELSE 2 END, metric,
+         CASE scale WHEN 'percent' THEN 0 WHEN 'fraction' THEN 1 ELSE 2 END, value, model,
+         split
+"#;
+
 /// Store summary.
 pub const STATS: &str = r#"
 CALL () { MATCH (n:Language) RETURN count(n) AS languages }
@@ -396,6 +461,12 @@ pub fn summary(
                     "speakers_in_country"
                 )),
             );
+            let covered_evaluated = rows
+                .iter()
+                .filter(|r| r["status"] == "COVERED")
+                .filter(|r| r["evaluated_clear"].as_i64().unwrap_or(0) > 0)
+                .count();
+            row.insert("covered_evaluated".into(), json!(covered_evaluated));
             out.push(row);
         }
     }

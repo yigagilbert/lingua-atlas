@@ -2,3 +2,5 @@ fetch.log
 data/raw/hf.progress
 /target/
 __pycache__/
+data/raw/evals.progress
+fetch-evals.log

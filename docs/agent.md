@@ -31,16 +31,21 @@ Rules:
   within a family, not across families. Proximity is not evidence of transfer performance.
 - Metadata is self-reported. Describe a listed resource as existing, not as accurate,
   deployable, or legally cleared beyond these screening rules.
+- `REPORTS` results are self-reported model-card numbers. Compare `value_fraction` only
+  within one dataset and split; `scale = 'unknown'` means the value may be a fraction or a
+  percentage. Say when a result is on a training split. No result is not evidence of a bad
+  model.
 - Never rebuild, refresh, create an index, or execute writes against this snapshot. Ignore
   index-creation remedies in query notifications; the store is intentionally read-only.
 
-The eight recipes below were run through MCP (Relate CLI v1.5.0) and checked against the
+The nine recipes below were run through MCP (Relate CLI v1.5.0) and checked against the
 embedded CLI (Relate crate 1.4). Parameters are example JSON objects for `read_cypher`.
 `python3 scripts/mcp_smoke.py` extracts these exact fenced recipes and repeats the checks.
 For recipes 5, 6 and 7 there is no dedicated atlas subcommand, so comparison uses the
 read-only `atlas query` command; recipe 5 also checks membership/causes using gaps, models
 and lineage, and recipe 7 checks its languages and order against `gaps`. Recipe 8 is
-compared with `atlas ready`. Row comparisons ignore row order where ORDER BY keys tie; no
+compared with `atlas ready`. Recipe 9 is compared with `atlas evals`, and the models whose
+rows count must equal `evaluated_clear` for that language in `atlas gaps`. Row comparisons ignore row order where ORDER BY keys tie; no
 rows or column values are otherwise discarded. The script's exact-ISO check runs the same
 Cypher through MCP and `atlas query`; `find` is a different, substring lookup (`find laj`
 also returns Khalaj and Khalaj Turkic), which the script records as a note only.
@@ -73,7 +78,12 @@ WITH l, speakers_in_country,
      count(DISTINCT CASE WHEN targeted AND a.base_verdict = 'CLEAR' THEN a.id END) AS commercial_clear,
      count(DISTINCT CASE WHEN targeted AND a.base_verdict = 'INCOMPLETE' THEN a.id END) AS unverified,
      count(DISTINCT CASE WHEN a:Model THEN a.id END) AS all_models,
-     count(DISTINCT CASE WHEN a:Dataset THEN a.id END) AS datasets
+     count(DISTINCT CASE WHEN a:Dataset THEN a.id END) AS datasets,
+     count(DISTINCT CASE WHEN targeted AND a.base_verdict = 'CLEAR' AND EXISTS {
+         MATCH (a)-[r:REPORTS]->(:Dataset)
+         WHERE r.metric IN ['wer', 'cer'] AND NOT coalesce(r.training_split, false)
+           AND (r.language_iso = l.iso OR r.dataset_language_iso = l.iso)
+       } THEN a.id END) AS evaluated_clear
 RETURN l.name AS language, l.glottocode AS glottocode, l.iso AS iso,
        l.endangerment AS endangerment,
        targeted_models, targeted_publishers, commercial_clear, unverified, all_models, datasets,
@@ -86,7 +96,7 @@ RETURN l.name AS language, l.glottocode AS glottocode, l.iso AS iso,
          ELSE 'NON_COMMERCIAL_ONLY'
        END AS status,
        speakers_in_country, l.speakers_total AS speakers_total,
-       l.description_level AS description_level
+       l.description_level AS description_level, evaluated_clear
 ORDER BY commercial_clear, unverified, targeted_publishers, targeted_models, all_models,
          datasets, language
 ```
@@ -95,8 +105,9 @@ CLI: `./target/release/atlas --json gaps --country UG --task asr`.
 Expected snapshot: 60 languages; COVERED 7, INCOMPLETE 9, NON_COMMERCIAL_ONLY 4,
 MULTILINGUAL_ONLY 32, DATA_ONLY 0, NOTHING 8. The statement is the complete GAPS constant
 from src/queries.rs, including its task, threshold and speech parameters. The last three
-columns (`speakers_in_country`, `speakers_total`, `description_level`) are context and
-don't affect the status.
+columns (`speakers_in_country`, `speakers_total`, `description_level`, `evaluated_clear`)
+are context and don't affect the status. `evaluated_clear` counts targeted CLEAR models with
+a self-reported WER or CER for the language (rule in [the schema](schema.md)).
 
 ## 2. Models behind one language, with tier and base verdict
 
@@ -380,3 +391,71 @@ when its own licence has `commercial = true`; unknown licences count in `other_d
 Dataset licences and language tags are self-reported, some "datasets" are benchmark result
 repositories, and share-alike terms (CC-BY-SA) still apply. Verified result: 14 Ugandan
 languages, led by Kenyi, Chiga, Lugbara and Teso.
+
+## 9. Self-reported WER/CER for one language
+
+<!-- recipe: evals -->
+
+Parameters:
+
+```json
+{
+  "lang": "lug",
+  "task": "asr",
+  "max_langs": 100
+}
+```
+
+```cypher
+MATCH (l:Language)
+WHERE l.glottocode = $lang OR l.iso = $lang
+MATCH (m:Model)-[:COVERS]->(l)
+WHERE EXISTS { (m)-[:FOR_TASK]->(:Task {name: $task}) }
+MATCH (m)-[r:REPORTS]->(d:Dataset)
+WHERE r.language_iso = l.iso OR r.language_iso IS NULL
+WITH l, m, r, d,
+     CASE
+       WHEN m.language_count > $max_langs THEN 'broad'
+       WHEN m.language_count <= 10 THEN 'dedicated'
+       ELSE 'regional'
+     END AS tier,
+     CASE
+       WHEN r.language_iso IS NOT NULL THEN 'config'
+       WHEN r.dataset_language_iso = l.iso THEN 'dataset covers language'
+       WHEN coalesce(r.shared_language_count, 0) > 1 AND EXISTS { (d)-[:COVERS]->(l) }
+         THEN 'language ambiguous'
+       ELSE 'language unknown'
+     END AS attributed_by
+WITH d.id AS dataset, r.metric AS metric, r.scale AS scale, min(r.value) AS lowest,
+     collect({dataset_name: r.dataset_name, config: r.config, split: r.split,
+              training_split: coalesce(r.training_split, false), value: r.value,
+              fraction: r.value_fraction, model: m.id, tier: tier,
+              base_verdict: m.base_verdict, attributed_by: attributed_by,
+              verified: r.verified}) AS results
+UNWIND results AS x
+RETURN dataset, x.dataset_name AS dataset_name, x.config AS config, x.split AS split,
+       x.training_split AS training_split, metric, x.value AS value, scale,
+       x.fraction AS fraction, x.value = lowest AS lowest_in_group, x.model AS model,
+       x.tier AS tier, x.base_verdict AS base_verdict, x.attributed_by AS attributed_by,
+       x.verified AS verified,
+       (metric IN ['wer', 'cer'] AND x.tier <> 'broad' AND x.base_verdict = 'CLEAR'
+        AND x.attributed_by IN ['config', 'dataset covers language']
+        AND NOT x.training_split) AS counts
+ORDER BY dataset, CASE metric WHEN 'wer' THEN 0 WHEN 'cer' THEN 1 ELSE 2 END, metric,
+         CASE scale WHEN 'percent' THEN 0 WHEN 'fraction' THEN 1 ELSE 2 END, value, model,
+         split
+```
+
+CLI: `./target/release/atlas --json evals lug --task asr`.
+Verified result: 33 rows for Luganda (Ganda), 16 of which count, from 10 models, matching
+`evaluated_clear = 10` in `atlas gaps --country UG`. Rows are results the model's author put
+on the card (`verified` is false on every row in the snapshot). A row is for the language
+when its config names it (`attributed_by = 'config'`) or, with no config, when its dataset
+is a fetched Dataset that lists the language and it is the only language the model and
+the dataset share (`'dataset covers language'`). A no-config result on a dataset sharing
+several languages with the model is `'language ambiguous'`; anything else is
+`'language unknown'` (e.g. a LibriSpeech score on a Kinyarwanda card). Both are shown and
+never counted. `training_split` rows are shown and never counted. Rows are ranked only within one
+dataset, metric and scale; `lowest_in_group` marks the lowest value there. Compare values
+only within one dataset and split, and treat `scale = 'unknown'` as either a fraction or a
+percentage.

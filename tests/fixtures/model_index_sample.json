@@ -1,0 +1,211 @@
+{
+  "_comment": "Synthetic model-index blocks (the shape GET /api/models/{id}?expand=model-index returns), keyed by model ID. Not real results.",
+  "example-org/whisper-small-lug": [
+    {
+      "name": "whisper-small-lug",
+      "results": [
+        {
+          "task": {
+            "type": "automatic-speech-recognition"
+          },
+          "dataset": {
+            "name": "Example Luganda speech",
+            "type": "example-org/lug-speech",
+            "config": "lg",
+            "split": "test"
+          },
+          "metrics": [
+            {
+              "type": "wer",
+              "value": 0.305,
+              "name": "Test WER"
+            },
+            {
+              "type": "cer",
+              "value": "9.8%",
+              "name": "Test CER"
+            },
+            {
+              "type": "wer",
+              "value": "n/a",
+              "name": "Broken entry"
+            }
+          ]
+        },
+        {
+          "task": {
+            "type": "automatic-speech-recognition"
+          },
+          "dataset": {
+            "name": "Example multilingual eval",
+            "type": "example-org/mixed-eval",
+            "split": "test"
+          },
+          "metrics": [
+            {
+              "type": "WER",
+              "value": 25.0
+            }
+          ]
+        },
+        {
+          "task": {
+            "type": "automatic-speech-recognition"
+          },
+          "dataset": {
+            "name": "Example multilingual read speech",
+            "type": "example-org/multi-speech",
+            "split": "test"
+          },
+          "metrics": [
+            {
+              "type": "wer",
+              "value": 22.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "example-org/asr-lug-dataset-eval": [
+    {
+      "name": "asr-lug-dataset-eval",
+      "results": [
+        {
+          "task": {
+            "type": "automatic-speech-recognition"
+          },
+          "dataset": {
+            "name": "Example multilingual read speech",
+            "type": "example-org/multi-speech",
+            "split": "test"
+          },
+          "metrics": [
+            {
+              "type": "wer",
+              "value": 31.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "example-org/asr-lug-on-nc-data": [
+    {
+      "name": "asr-lug-on-nc-data",
+      "results": [
+        {
+          "task": {
+            "type": "automatic-speech-recognition"
+          },
+          "dataset": {
+            "name": "Example Luganda speech",
+            "type": "example-org/lug-speech",
+            "split": "train"
+          },
+          "metrics": [
+            {
+              "type": "wer",
+              "value": 12.0
+            }
+          ]
+        },
+        {
+          "task": {
+            "type": "automatic-speech-recognition"
+          },
+          "dataset": {
+            "name": "Kampala held-out recordings",
+            "split": "test"
+          },
+          "metrics": [
+            {
+              "type": "wer",
+              "value": 41.2,
+              "verified": false
+            }
+          ]
+        },
+        {
+          "task": {
+            "type": "automatic-speech-recognition"
+          },
+          "dataset": {
+            "name": "Example English read speech",
+            "type": "example-org/eng-read-speech",
+            "split": "test"
+          },
+          "metrics": [
+            {
+              "type": "wer",
+              "value": 6.0
+            }
+          ]
+        },
+        {
+          "task": {
+            "type": "automatic-speech-recognition"
+          },
+          "dataset": {
+            "name": "Example Luganda speech",
+            "type": "example-org/lug-speech",
+            "config": "config: en, split: test"
+          },
+          "metrics": [
+            {
+              "type": "wer",
+              "value": 8.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "example-org/asr-ach-nc": [
+    {
+      "name": "asr-ach-nc",
+      "results": [
+        {
+          "task": {
+            "type": "automatic-speech-recognition"
+          },
+          "dataset": {
+            "name": "Acoli test",
+            "type": "example-org/ach-eval",
+            "config": "ach",
+            "split": "test"
+          },
+          "metrics": [
+            {
+              "type": "wer",
+              "value": 12.0
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "example-org/asr-lug-eng": [
+    {
+      "name": "asr-lug-eng",
+      "results": [
+        {
+          "task": {
+            "type": "automatic-speech-recognition"
+          },
+          "dataset": {
+            "name": "Example multilingual read speech",
+            "type": "example-org/multi-speech",
+            "split": "test"
+          },
+          "metrics": [
+            {
+              "type": "wer",
+              "value": 27.0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

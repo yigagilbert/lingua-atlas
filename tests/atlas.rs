@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use atlas::codes::{query_tags, to_iso3};
 use atlas::db::{Row, Store};
 use atlas::licenses::classify;
-use atlas::{build, glottolog, huggingface, linguameta, queries};
+use atlas::{build, evals, glottolog, huggingface, linguameta, queries};
 use serde_json::{json, Value as Json};
 
 fn fixtures() -> PathBuf {
@@ -148,6 +148,7 @@ fn build_store_with(name: &str, speakers: Option<&PathBuf>) -> (build::BuildRepo
         fixtures().join("glottolog_mini"),
         Some(jsonl.to_str().unwrap()),
         speakers.map(|p| p.to_str().unwrap()),
+        None,
         false,
     )
     .unwrap();
@@ -466,6 +467,7 @@ fn rebuild_replaces_old_facts() {
         fixtures().join("glottolog_mini"),
         jsonl.to_str(),
         None,
+        None,
         false,
     )
     .unwrap();
@@ -482,6 +484,7 @@ fn rebuild_replaces_old_facts() {
         &store_path,
         fixtures().join("glottolog_mini"),
         jsonl.to_str(),
+        None,
         None,
         false,
     )
@@ -782,4 +785,320 @@ fn data_ready_gaps() {
         let lang = r["language"].as_str().unwrap();
         assert_eq!(r["status"], by(&g, "language", lang)["status"], "{lang}");
     }
+}
+
+/// Records for the evaluation tests: the usual fixture plus a second dedicated Luganda
+/// model, a Luganda-English model, an English-only speech dataset (a LibriSpeech stand-in)
+/// and a three-language speech dataset (a FLEURS stand-in).
+fn eval_records() -> Vec<Json> {
+    let extra = [
+        model(
+            "example-org/asr-lug-dataset-eval",
+            "apache-2.0",
+            &["lg"],
+            &[],
+        ),
+        model("example-org/asr-lug-eng", "apache-2.0", &["lg", "en"], &[]),
+        dataset(
+            "example-org/multi-speech",
+            "cc-by-4.0",
+            &["lg".to_string(), "en".to_string(), "sw".to_string()],
+            "automatic-speech-recognition",
+        ),
+        dataset(
+            "example-org/eng-read-speech",
+            "cc-by-4.0",
+            &["en".to_string()],
+            "automatic-speech-recognition",
+        ),
+    ];
+    let mut out = records();
+    out.extend(
+        extra
+            .iter()
+            .map(|r| huggingface::normalise(r["kind"].as_str().unwrap(), &r["info"], None)),
+    );
+    out
+}
+
+/// Build from `eval_records()`, with and without the synthetic model-card results
+/// (tests/fixtures/model_index_sample.json). Returns the build report, the store with
+/// results, the store without, and the number of result lines and skipped entries.
+fn build_stores_with_evals(name: &str) -> (build::BuildReport, Store, Store, usize, usize) {
+    let dir = temp_dir(name);
+    let jsonl = dir.join("hf.jsonl");
+    write_jsonl(&jsonl, &eval_records());
+    let sample: Json = serde_json::from_str(
+        &std::fs::read_to_string(fixtures().join("model_index_sample.json")).unwrap(),
+    )
+    .unwrap();
+    let (mut lines, mut skipped) = (Vec::new(), 0);
+    for (model, index) in sample.as_object().unwrap() {
+        if model.starts_with('_') {
+            continue;
+        }
+        let (recs, skips) = evals::normalise(model, index);
+        lines.extend(recs);
+        skipped += skips.values().sum::<usize>();
+    }
+    let n = lines.len();
+    let evals_path = dir.join("evals.jsonl");
+    write_jsonl(&evals_path, &lines);
+    let build_at = |file: &str, evals: Option<&str>| {
+        let store = dir.join(file);
+        let report = build::build(
+            &store,
+            fixtures().join("glottolog_mini"),
+            Some(jsonl.to_str().unwrap()),
+            None,
+            evals,
+            false,
+        )
+        .unwrap();
+        (report, Store::open(&store, true).unwrap())
+    };
+    let (report, with) = build_at("atlas.rl", Some(evals_path.to_str().unwrap()));
+    let (_, without) = build_at("plain.rl", None);
+    (report, with, without, n, skipped)
+}
+
+#[test]
+fn model_card_evaluations() {
+    let (report, mut store, mut plain, lines, skipped) = build_stores_with_evals("evals");
+    // The "n/a" value is skipped and counted; the rest load.
+    assert_eq!(skipped, 1);
+    assert_eq!(lines, 11);
+    assert_eq!(report.evals.unwrap().results, 11);
+
+    let reports = store
+        .rows(
+            "MATCH (m:Model)-[r:REPORTS]->(d:Dataset)
+             RETURN m.id AS model, d.id AS dataset, d.stub AS stub, d.url AS url,
+                    r.metric AS metric, r.value AS value, r.scale AS scale,
+                    r.value_fraction AS fraction, r.language_iso AS iso, r.split AS split,
+                    r.training_split AS training, r.source AS source
+             ORDER BY model, dataset, metric, value",
+            Json::Null,
+        )
+        .unwrap();
+    let find = |model: &str, dataset: &str, metric: &str| {
+        reports
+            .iter()
+            .find(|r| r["model"] == model && r["dataset"] == dataset && r["metric"] == metric)
+            .unwrap_or_else(|| panic!("{model} {dataset} {metric}"))
+            .clone()
+    };
+    // WER on a config that names the language: matched to an existing dataset, lug.
+    let wer = find(
+        "example-org/whisper-small-lug",
+        "example-org/lug-speech",
+        "wer",
+    );
+    assert_eq!(wer["iso"], "lug");
+    assert_eq!(wer["stub"], false);
+    assert_eq!(wer["source"], "model-card");
+    // 0.305 could be a fraction or 0.305 %: scale unknown, not rescaled.
+    assert_eq!(wer["scale"], "unknown");
+    assert_eq!(wer["fraction"], Json::Null);
+    assert_eq!(wer["value"], 0.305);
+    // "9.8%" is provably percent: kept as 9.8, fraction 0.098.
+    let cer = find(
+        "example-org/whisper-small-lug",
+        "example-org/lug-speech",
+        "cer",
+    );
+    assert_eq!(cer["scale"], "percent");
+    assert_eq!(cer["value"], 9.8);
+    assert!((cer["fraction"].as_f64().unwrap() - 0.098).abs() < 1e-12);
+    // A dataset name that isn't a repo ID becomes a stub named as given, with no URL.
+    let local = find(
+        "example-org/asr-lug-on-nc-data",
+        "Kampala held-out recordings",
+        "wer",
+    );
+    assert_eq!(local["stub"], true);
+    assert_eq!(local["url"], Json::Null);
+    assert_eq!(local["iso"], Json::Null);
+    // A repo-shaped ID not in the store becomes a stub with a URL.
+    let mixed = find(
+        "example-org/whisper-small-lug",
+        "example-org/mixed-eval",
+        "wer",
+    );
+    assert_eq!(mixed["stub"], true);
+    assert_eq!(
+        mixed["url"],
+        "https://huggingface.co/datasets/example-org/mixed-eval"
+    );
+    // A packed "config: en, split: test" names English.
+    let packed = reports
+        .iter()
+        .find(|r| r["model"] == "example-org/asr-lug-on-nc-data" && r["value"] == 8.0)
+        .unwrap();
+    assert_eq!(packed["iso"], "eng");
+    let train = reports
+        .iter()
+        .find(|r| r["model"] == "example-org/asr-lug-on-nc-data" && r["value"] == 12.0)
+        .unwrap();
+    assert_eq!(train["training"], true);
+
+    // evaluated_clear for Luganda counts:
+    // - whisper-small-lug: config lg on a test split;
+    // - asr-lug-dataset-eval: no config, on a three-language dataset, but Luganda is the only
+    //   language the model and the dataset share.
+    // It doesn't count asr-lug-eng, whose only result has no config on that dataset: the
+    // model and the dataset share Luganda and English, so the language is ambiguous.
+    // It doesn't count asr-lug-on-nc-data, whose results are a training split on a lug
+    // dataset, a stub with no language, an English-only dataset (no config) and a config
+    // naming English; nor the BLOCKED Acoli model.
+    let rows = gaps(&mut store, 100, true, "asr");
+    let lug = by(&rows, "iso", "lug");
+    assert_eq!(lug["status"], "COVERED");
+    assert_eq!(lug["evaluated_clear"], 2);
+    assert_eq!(by(&rows, "iso", "ach")["evaluated_clear"], 0);
+    // English: whisper-small-lug covers it, but none of its results is about English.
+    assert!(rows
+        .iter()
+        .all(|r| r["iso"] != "eng" || r["evaluated_clear"] == 0));
+
+    let summary = queries::summary(&mut store, &["UG".to_string()], &[100], "asr").unwrap();
+    let covered_evaluated = rows
+        .iter()
+        .filter(|r| r["status"] == "COVERED" && r["evaluated_clear"].as_i64().unwrap() > 0)
+        .count();
+    assert_eq!(summary[0]["covered_evaluated"], json!(covered_evaluated));
+    assert!(covered_evaluated >= 1);
+
+    // `evals` for Luganda.
+    let ev = store
+        .rows(
+            queries::EVALS,
+            json!({ "lang": "lug", "task": "asr", "max_langs": 100 }),
+        )
+        .unwrap();
+    let row = |model: &str, value: f64| {
+        ev.iter()
+            .find(|r| r["model"] == model && r["value"] == value)
+            .unwrap_or_else(|| panic!("{model} {value}"))
+            .clone()
+    };
+    let by_config = row("example-org/whisper-small-lug", 0.305);
+    assert_eq!(by_config["attributed_by"], "config");
+    assert_eq!(by_config["counts"], true);
+    let by_dataset = row("example-org/asr-lug-dataset-eval", 31.0);
+    assert_eq!(by_dataset["attributed_by"], "dataset covers language");
+    assert_eq!(by_dataset["counts"], true);
+    // The same no-config result from models covering two of the dataset's languages.
+    for (model, value) in [
+        ("example-org/asr-lug-eng", 27.0),
+        ("example-org/whisper-small-lug", 22.0),
+    ] {
+        let ambiguous = row(model, value);
+        assert_eq!(ambiguous["attributed_by"], "language ambiguous", "{model}");
+        assert_eq!(ambiguous["counts"], false, "{model}");
+    }
+    // ...and for English, the other shared language, it doesn't count either.
+    let eng = store
+        .rows(
+            queries::EVALS,
+            json!({ "lang": "eng", "task": "asr", "max_langs": 100 }),
+        )
+        .unwrap();
+    let eng_ambiguous = eng
+        .iter()
+        .find(|r| r["model"] == "example-org/asr-lug-eng")
+        .unwrap();
+    assert_eq!(eng_ambiguous["attributed_by"], "language ambiguous");
+    assert_eq!(eng_ambiguous["counts"], false);
+    // Training split: kept, flagged, not counted.
+    let train = row("example-org/asr-lug-on-nc-data", 12.0);
+    assert_eq!(train["training_split"], true);
+    assert_eq!(train["attributed_by"], "dataset covers language");
+    assert_eq!(train["counts"], false);
+    // No config, English-only dataset (the LibriSpeech case): shown, language unknown.
+    let english = row("example-org/asr-lug-on-nc-data", 6.0);
+    assert_eq!(english["attributed_by"], "language unknown");
+    assert_eq!(english["counts"], false);
+    let stub = row("example-org/asr-lug-on-nc-data", 41.2);
+    assert_eq!(stub["attributed_by"], "language unknown");
+    assert_eq!(stub["counts"], false);
+    // A config naming another language (the "config: hi" case): not a Luganda result.
+    assert!(ev.iter().all(|r| r["value"] != 8.0));
+    // Scales aren't mixed: on lug-speech WER, percent rows come first and the lowest is
+    // picked per scale.
+    let lug_wer: Vec<&Row> = ev
+        .iter()
+        .filter(|r| r["dataset"] == "example-org/lug-speech" && r["metric"] == "wer")
+        .collect();
+    let scales: Vec<&str> = lug_wer
+        .iter()
+        .map(|r| r["scale"].as_str().unwrap())
+        .collect();
+    assert_eq!(scales, ["percent", "unknown"]);
+    assert_eq!(lug_wer[0]["value"], 12.0);
+    assert_eq!(lug_wer[0]["lowest_in_group"], true);
+    assert_eq!(lug_wer[1]["lowest_in_group"], true);
+    // Within one dataset, metric and scale, rows run lowest first.
+    let multi: Vec<f64> = ev
+        .iter()
+        .filter(|r| r["dataset"] == "example-org/multi-speech")
+        .map(|r| r["value"].as_f64().unwrap())
+        .collect();
+    assert_eq!(multi, [22.0, 27.0, 31.0]);
+    let lowest: Vec<&Json> = ev
+        .iter()
+        .filter(|r| r["dataset"] == "example-org/multi-speech")
+        .map(|r| &r["lowest_in_group"])
+        .collect();
+    assert_eq!(lowest, [&json!(true), &json!(false), &json!(false)]);
+    assert!(ev.iter().all(|r| r["scale"].is_string()));
+
+    let blocked = store
+        .rows(
+            queries::EVALS,
+            json!({ "lang": "ach", "task": "asr", "max_langs": 100 }),
+        )
+        .unwrap();
+    assert!(blocked
+        .iter()
+        .any(|r| r["base_verdict"] == "BLOCKED" && r["counts"] == false));
+
+    // Results don't change any existing status or count.
+    let before = gaps(&mut plain, 100, true, "asr");
+    assert_eq!(before.len(), rows.len());
+    for (a, b) in before.iter().zip(&rows) {
+        for (k, v) in a {
+            if k != "evaluated_clear" {
+                assert_eq!(&b[k], v, "{k}");
+            }
+        }
+    }
+}
+
+#[test]
+fn digest_ignores_file_layout() {
+    let (_, mut with, mut without, _, _) = build_stores_with_evals("digest-a");
+    let (_, mut again, _, _, _) = build_stores_with_evals("digest-b");
+    let a = atlas::digest::digest(&mut with).unwrap();
+    let b = atlas::digest::digest(&mut again).unwrap();
+    assert_eq!(a.sha256, b.sha256);
+    assert_eq!((a.nodes, a.relationships), (b.nodes, b.relationships));
+    // Different content, different digest.
+    let c = atlas::digest::digest(&mut without).unwrap();
+    assert_ne!(a.sha256, c.sha256);
+    assert_eq!(a.relationships - c.relationships, 11);
+}
+
+#[test]
+fn evals_need_hf() {
+    let dir = temp_dir("evals-no-hf");
+    let err = build::build(
+        dir.join("atlas.rl"),
+        fixtures().join("glottolog_mini"),
+        None,
+        None,
+        Some("nothing.jsonl"),
+        false,
+    );
+    assert!(err.is_err());
 }
