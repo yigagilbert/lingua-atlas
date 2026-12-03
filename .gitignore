@@ -4,3 +4,4 @@ data/raw/hf.progress
 __pycache__/
 data/raw/evals.progress
 fetch-evals.log
+logs/
