@@ -149,6 +149,7 @@ fn build_store_with(name: &str, speakers: Option<&PathBuf>) -> (build::BuildRepo
         Some(jsonl.to_str().unwrap()),
         speakers.map(|p| p.to_str().unwrap()),
         None,
+        None,
         false,
     )
     .unwrap();
@@ -468,6 +469,7 @@ fn rebuild_replaces_old_facts() {
         jsonl.to_str(),
         None,
         None,
+        None,
         false,
     )
     .unwrap();
@@ -484,6 +486,7 @@ fn rebuild_replaces_old_facts() {
         &store_path,
         fixtures().join("glottolog_mini"),
         jsonl.to_str(),
+        None,
         None,
         None,
         false,
@@ -852,6 +855,7 @@ fn build_stores_with_evals(name: &str) -> (build::BuildReport, Store, Store, usi
             Some(jsonl.to_str().unwrap()),
             None,
             evals,
+            None,
             false,
         )
         .unwrap();
@@ -1098,7 +1102,235 @@ fn evals_need_hf() {
         None,
         None,
         Some("nothing.jsonl"),
+        None,
         false,
     );
     assert!(err.is_err());
+}
+
+fn caveats_tsv(dir: &std::path::Path, rows: &[(&str, &str)]) -> PathBuf {
+    let path = dir.join("caveats.tsv");
+    let mut text = format!("{}\n", atlas::caveats::HEADER);
+    for (id, code) in rows {
+        text.push_str(&format!(
+            "{id}\t{code}\tA note.\thttps://example.org/source\t2026-12-03\n"
+        ));
+    }
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+#[test]
+fn dataset_caveats() {
+    let dir = temp_dir("caveats");
+    let jsonl = dir.join("hf.jsonl");
+    write_jsonl(&jsonl, &records());
+    let store_path = dir.join("atlas.rl");
+    let build_with = |caveats: &PathBuf| {
+        build::build(
+            &store_path,
+            fixtures().join("glottolog_mini"),
+            Some(jsonl.to_str().unwrap()),
+            None,
+            None,
+            Some(caveats.to_str().unwrap()),
+            false,
+        )
+    };
+    // Nyankole's only commercial targeted dataset gets a caveat; a second caveat goes on a
+    // dataset that isn't commercial-and-targeted for any data-ready language.
+    let tsv = caveats_tsv(
+        &dir,
+        &[
+            ("example-org/nyn-speech", "rehosted_restricted"),
+            ("example-org/laj-text", "not_training_data"),
+        ],
+    );
+    let report = build_with(&tsv).unwrap();
+    let c = report.caveats.unwrap();
+    assert_eq!((c.rows, c.matched), (2, 2));
+
+    let mut store = Store::open(&store_path, true).unwrap();
+    let flagged = store
+        .rows(
+            "MATCH (d:Dataset) WHERE d.caveat IS NOT NULL
+             RETURN d.id AS id, d.caveat AS caveat, d.caveat_note AS note,
+                    d.caveat_source AS source ORDER BY id",
+            Json::Null,
+        )
+        .unwrap();
+    assert_eq!(
+        flagged
+            .iter()
+            .map(|r| (r["id"].as_str().unwrap(), r["caveat"].as_str().unwrap()))
+            .collect::<Vec<_>>(),
+        [
+            ("example-org/laj-text", "not_training_data"),
+            ("example-org/nyn-speech", "rehosted_restricted"),
+        ]
+    );
+    assert_eq!(flagged[0]["note"], "A note.");
+    assert_eq!(flagged[0]["source"], "https://example.org/source");
+
+    // Readiness is unchanged; the caveat is listed and the language isn't verified.
+    let ready = store
+        .rows(
+            queries::DATA_READY,
+            json!({ "country": "UG", "task": "asr", "max_langs": 100, "speech": true }),
+        )
+        .unwrap();
+    let nyn = by(&ready, "language", "Nyankole");
+    assert_eq!(nyn["commercial_datasets"], 1);
+    assert_eq!(
+        nyn["dataset_caveats"],
+        json!(["example-org/nyn-speech: rehosted_restricted"])
+    );
+    assert_eq!(nyn["verified_commercial_datasets"], 0);
+    let summary = queries::summary(&mut store, &["UG".to_string()], &[100], "asr").unwrap();
+    assert_eq!(summary[0]["ready"], 1);
+    assert_eq!(summary[0]["ready_verified"], 0);
+    drop(store);
+
+    // Without caveats the same language is verified.
+    let empty = caveats_tsv(&dir, &[]);
+    build_with(&empty).unwrap();
+    let mut store = Store::open(&store_path, true).unwrap();
+    let summary = queries::summary(&mut store, &["UG".to_string()], &[100], "asr").unwrap();
+    assert_eq!(summary[0]["ready"], 1);
+    assert_eq!(summary[0]["ready_verified"], 1);
+    drop(store);
+
+    // A row that matches nothing fails the build and leaves the previous store in place.
+    let stale = caveats_tsv(
+        &dir,
+        &[
+            ("example-org/nyn-speech", "rehosted_restricted"),
+            ("example-org/no-such-dataset", "not_training_data"),
+        ],
+    );
+    let err = build_with(&stale).unwrap_err();
+    assert!(format!("{err:#}").contains("example-org/no-such-dataset"));
+    let mut store = Store::open(&store_path, true).unwrap();
+    let still = store
+        .rows(
+            "MATCH (d:Dataset) WHERE d.caveat IS NOT NULL RETURN count(d) AS n",
+            Json::Null,
+        )
+        .unwrap();
+    assert_eq!(still[0]["n"], 0, "the earlier caveat-free store is kept");
+
+    // Unknown codes are rejected when reading.
+    let bad = caveats_tsv(&dir, &[("example-org/nyn-speech", "dubious")]);
+    assert!(atlas::caveats::read(&bad).is_err());
+}
+
+#[test]
+fn highest_leverage_fix() {
+    let dir = temp_dir("leverage");
+    let jsonl = dir.join("hf.jsonl");
+    let base = "base_model:finetune:example-org/missing-base";
+    let extra = [
+        // Lango: only issue is the unavailable base, so fixing it gains Lango.
+        model(
+            "example-org/asr-laj-missing-base",
+            "apache-2.0",
+            &["laj"],
+            &[base],
+        ),
+        // Ganda: same base, but Ganda already has a CLEAR model, so it gains nothing.
+        model(
+            "example-org/asr-lug-missing-base",
+            "apache-2.0",
+            &["lg"],
+            &[base],
+        ),
+        // Nyankole and Lango: an unknown own licence and the missing base; no single fix
+        // makes it CLEAR.
+        model(
+            "example-org/asr-two-issues",
+            "other",
+            &["nyn", "laj"],
+            &[base],
+        ),
+    ];
+    let mut recs = records();
+    recs.extend(
+        extra
+            .iter()
+            .map(|r| huggingface::normalise(r["kind"].as_str().unwrap(), &r["info"], None)),
+    );
+    write_jsonl(&jsonl, &recs);
+    let store_path = dir.join("atlas.rl");
+    build::build(
+        &store_path,
+        fixtures().join("glottolog_mini"),
+        Some(jsonl.to_str().unwrap()),
+        None,
+        None,
+        None,
+        false,
+    )
+    .unwrap();
+    let mut store = Store::open(&store_path, true).unwrap();
+    let rows = store
+        .rows(
+            queries::LEVERAGE,
+            json!({ "country": "UG", "task": "asr", "max_langs": 100, "speech": true }),
+        )
+        .unwrap();
+    let summary: Vec<(String, i64, Vec<String>)> = rows
+        .iter()
+        .map(|r| {
+            let strings = |v: &Json| -> Vec<String> {
+                let mut out: Vec<String> = v
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_str().unwrap().to_string())
+                    .collect();
+                out.sort();
+                out
+            };
+            (
+                r["link"].as_str().unwrap().to_string(),
+                r["languages_gained"].as_i64().unwrap(),
+                strings(&r["languages"]),
+            )
+        })
+        .collect();
+    // Two links gain one language each (ties sort by models affected, then link).
+    let pos = |link: &str| summary.iter().position(|r| r.0 == link).unwrap();
+    let missing_at = pos("example-org/missing-base");
+    assert!(missing_at < 2);
+    assert_eq!(summary[missing_at].1, 1);
+    assert_eq!(summary[missing_at].2, ["Lango (Uganda)"]);
+    let missing = &rows[missing_at];
+    let mut models: Vec<&str> = missing["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m.as_str().unwrap())
+        .collect();
+    models.sort();
+    assert_eq!(
+        models,
+        [
+            "example-org/asr-laj-missing-base",
+            "example-org/asr-lug-missing-base"
+        ]
+    );
+    assert_eq!(missing["issue"], "unavailable");
+    let acoli = summary
+        .iter()
+        .find(|r| r.0 == "example-org/asr-ach-nc")
+        .unwrap();
+    assert_eq!((acoli.1, acoli.2.clone()), (1, vec!["Acoli".to_string()]));
+    // The two-issue model is listed under its deciding link, but gains nothing.
+    let two = summary
+        .iter()
+        .find(|r| r.0 == "example-org/asr-two-issues")
+        .unwrap();
+    assert_eq!(two.1, 0);
+    // Rows are sorted by languages gained.
+    assert!(summary.windows(2).all(|w| w[0].1 >= w[1].1));
 }

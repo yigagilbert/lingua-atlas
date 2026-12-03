@@ -148,6 +148,10 @@ ORDER BY commercial_clear, unverified, targeted_publishers, targeted_models, all
 /// MULTILINGUAL_ONLY, INCOMPLETE and NON_COMMERCIAL_ONLY can occur. Datasets are listed most-downloaded first. Datasets with an unknown licence
 /// count as `other_datasets`, never as commercial. For speech tasks, sign languages are left
 /// out (`$speech`).
+///
+/// Curated caveats don't change readiness. `dataset_caveats` lists the commercial datasets
+/// counted here that carry one (`id: code`), and `verified_commercial_datasets` counts the
+/// commercial datasets without any caveat.
 pub const DATA_READY: &str = r#"
 MATCH (:Country {code: $country})<-[sp:SPOKEN_IN]-(l:Language)
 WHERE NOT ($speech AND l.family = 'sign1238')
@@ -162,16 +166,22 @@ WITH l, sp, d, coalesce(lic.commercial = true, false) AS commercial
 ORDER BY d.downloads DESC, d.id
 WITH l, sp.speakers AS speakers_in_country,
      collect(DISTINCT CASE WHEN commercial THEN d.id END) AS commercial_ids,
-     count(DISTINCT CASE WHEN NOT commercial THEN d.id END) AS other_datasets
+     count(DISTINCT CASE WHEN NOT commercial THEN d.id END) AS other_datasets,
+     collect(DISTINCT CASE WHEN commercial AND d.caveat IS NOT NULL
+                           THEN d.id + ': ' + d.caveat END) AS dataset_caveats,
+     count(DISTINCT CASE WHEN commercial AND d.caveat IS NULL THEN d.id END)
+       AS verified_commercial_datasets
 WHERE size(commercial_ids) > 0
 OPTIONAL MATCH (m:Model)-[:COVERS]->(l)
 WHERE EXISTS { (m)-[:FOR_TASK]->(:Task {name: $task}) }
-WITH l, speakers_in_country, commercial_ids, other_datasets,
+WITH l, speakers_in_country, commercial_ids, other_datasets, dataset_caveats,
+     verified_commercial_datasets,
      count(DISTINCT m.id) AS all_models,
      count(DISTINCT CASE WHEN m.language_count <= $max_langs THEN m.id END) AS targeted_models,
      count(DISTINCT CASE WHEN m.language_count <= $max_langs AND m.base_verdict = 'INCOMPLETE'
                          THEN m.id END) AS unverified
-WITH l, speakers_in_country, commercial_ids, other_datasets,
+WITH l, speakers_in_country, commercial_ids, other_datasets, dataset_caveats,
+     verified_commercial_datasets,
      CASE
        WHEN all_models = 0 THEN 'DATA_ONLY'
        WHEN targeted_models = 0 THEN 'MULTILINGUAL_ONLY'
@@ -180,7 +190,8 @@ WITH l, speakers_in_country, commercial_ids, other_datasets,
      END AS status
 RETURN l.name AS language, l.glottocode AS glottocode, status,
        size(commercial_ids) AS commercial_datasets, commercial_ids[0..5] AS example_datasets,
-       other_datasets, speakers_in_country, l.description_level AS description_level
+       other_datasets, speakers_in_country, l.description_level AS description_level,
+       dataset_caveats, verified_commercial_datasets
 ORDER BY speakers_in_country IS NULL, speakers_in_country DESC, commercial_datasets DESC,
          language
 "#;
@@ -338,6 +349,52 @@ ORDER BY dataset, CASE metric WHEN 'wer' THEN 0 WHEN 'cer' THEN 1 ELSE 2 END, me
          split
 "#;
 
+/// Highest-leverage fix: for a country and task, the links in base-model chains that keep
+/// targeted models from being CLEAR, ranked by how many languages would become COVERED if
+/// that one link were CLEAR (public, with a licence allowing commercial use and, for a base
+/// model, derivatives).
+///
+/// Rows are grouped by `chain_issue_at` (the deciding link) over the country's targeted
+/// INCOMPLETE and BLOCKED models; `models` lists them. A model is *fixable* by a link when
+/// that link is the only issue anywhere in its chain (same issue rules as
+/// [`BASE_VERDICTS`]). `languages` are the country's languages with no CLEAR targeted model
+/// today that a fixable model covers: every other targeted model they have stays
+/// non-CLEAR, so fixing the link is what changes their status. The result assumes the
+/// fixed link's own, still unknown, chain is clean. `languages` come in name order and
+/// `models` in order of the first language they cover, so MCP and the CLI agree row for row.
+pub const LEVERAGE: &str = r#"
+MATCH (:Country {code: $country})<-[:SPOKEN_IN]-(l:Language)
+WHERE NOT ($speech AND l.family = 'sign1238')
+MATCH (l)<-[:COVERS]-(m:Model)-[:FOR_TASK]->(:Task {name: $task})
+WHERE m.language_count <= $max_langs AND m.base_verdict IN ['INCOMPLETE', 'BLOCKED']
+WITH DISTINCT m
+MATCH p = (m)-[:DERIVED_FROM*0..]->(a:Model)
+WITH m, a, min(length(p)) AS depth
+OPTIONAL MATCH (a)-[:LICENSED_AS]->(lic:License)
+WITH m, a,
+     CASE
+       WHEN lic.commercial = false THEN 'non-commercial'
+       WHEN depth > 0 AND lic.derivatives = false THEN 'no-derivatives'
+       WHEN coalesce(a.stub, false) THEN 'unavailable'
+       WHEN lic.commercial IS NULL THEN 'unknown-licence'
+     END AS issue
+WITH m, collect(DISTINCT CASE WHEN issue IS NOT NULL THEN a.id END) AS issue_links
+MATCH (m)-[:COVERS]->(l:Language)-[:SPOKEN_IN]->(:Country {code: $country})
+WHERE NOT ($speech AND l.family = 'sign1238')
+WITH m, issue_links, l,
+     size(issue_links) = 1 AND issue_links[0] = m.chain_issue_at AS fixable,
+     EXISTS {
+       MATCH (l)<-[:COVERS]-(c:Model)-[:FOR_TASK]->(:Task {name: $task})
+       WHERE c.language_count <= $max_langs AND c.base_verdict = 'CLEAR'
+     } AS covered
+ORDER BY l.name, m.id
+WITH m.chain_issue_at AS link, m.chain_issue AS issue,
+     collect(DISTINCT m.id) AS models,
+     collect(DISTINCT CASE WHEN fixable AND NOT covered THEN l.name END) AS languages
+RETURN link, issue, size(languages) AS languages_gained, languages, models
+ORDER BY languages_gained DESC, size(models) DESC, link
+"#;
+
 /// Store summary.
 pub const STATS: &str = r#"
 CALL () { MATCH (n:Language) RETURN count(n) AS languages }
@@ -467,6 +524,11 @@ pub fn summary(
                 .filter(|r| r["evaluated_clear"].as_i64().unwrap_or(0) > 0)
                 .count();
             row.insert("covered_evaluated".into(), json!(covered_evaluated));
+            let ready_verified = ready
+                .iter()
+                .filter(|r| r["verified_commercial_datasets"].as_i64().unwrap_or(0) > 0)
+                .count();
+            row.insert("ready_verified".into(), json!(ready_verified));
             out.push(row);
         }
     }

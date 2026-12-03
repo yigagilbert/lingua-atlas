@@ -38,14 +38,44 @@ Rules:
 - Never rebuild, refresh, create an index, or execute writes against this snapshot. Ignore
   index-creation remedies in query notifications; the store is intentionally read-only.
 
-The nine recipes below were run through MCP (Relate CLI v1.5.0) and checked against the
+## Known dataset caveats
+
+Some datasets' public metadata is misleading in ways the atlas can't detect from the
+metadata itself. The author records these by hand in `data/curation/dataset_caveats.tsv`,
+each with a public source and the date it was checked, and the build copies them onto the
+Dataset as `caveat`, `caveat_note` and `caveat_source` (null when there is no caveat):
+
+| `caveat` | Meaning |
+|---|---|
+| `rehosted_restricted` | A re-upload whose licence label drops the original's terms. Currently `Peacockery/mozilla-common-voice-spontaneous-speech-asr-shared-task`: Mozilla Common Voice data labelled CC0-1.0, whose original is distributed only through Mozilla Data Collective, whose terms prohibit re-hosting it. |
+| `not_training_data` | Evaluation outputs rather than training data. Currently `waxal-benchmarking/waxalnet-asr-results` (the card says no audio is included). |
+
+Rules:
+
+- Whenever you recommend or cite a dataset, check `d.caveat`; if it is set, state the
+  caveat and its `caveat_note` alongside the recommendation.
+- A `rehosted_restricted` dataset (or any caveated dataset) does not count as verified
+  commercial data, whatever its licence label says. Recipe 8 returns
+  `verified_commercial_datasets`, which leaves caveated datasets out; `atlas summary`
+  reports `ready_verified`, the ready languages with at least one.
+
+To list them: `MATCH (d:Dataset) WHERE d.caveat IS NOT NULL RETURN d.id, d.caveat,
+d.caveat_note, d.caveat_source`.
+
+## Recipes
+
+The ten recipes below were run through MCP (Relate CLI v1.5.0) and checked against the
 embedded CLI (Relate crate 1.4). Parameters are example JSON objects for `read_cypher`.
 `python3 scripts/mcp_smoke.py` extracts these exact fenced recipes and repeats the checks.
 For recipes 5, 6 and 7 there is no dedicated atlas subcommand, so comparison uses the
 read-only `atlas query` command; recipe 5 also checks membership/causes using gaps, models
 and lineage, and recipe 7 checks its languages and order against `gaps`. Recipe 8 is
-compared with `atlas ready`. Recipe 9 is compared with `atlas evals`, and the models whose
-rows count must equal `evaluated_clear` for that language in `atlas gaps`. Row comparisons ignore row order where ORDER BY keys tie; no
+compared with `atlas ready`, and the script also checks the Peacockery caveat and that
+`ready_verified` in `atlas summary` equals the recipe's rows with
+`verified_commercial_datasets > 0`. Recipe 9 is compared with `atlas evals`, and the models whose
+rows count must equal `evaluated_clear` for that language in `atlas gaps`. Recipe 10 is
+compared with `atlas leverage`, and its first Ugandan row must be
+`huwenjie333/whisper-v3-ft-af51-0903` with 9 languages. Row comparisons ignore row order where ORDER BY keys tie; no
 rows or column values are otherwise discarded. The script's exact-ISO check runs the same
 Cypher through MCP and `atlas query`; `find` is a different, substring lookup (`find laj`
 also returns Khalaj and Khalaj Turkic), which the script records as a note only.
@@ -362,16 +392,22 @@ WITH l, sp, d, coalesce(lic.commercial = true, false) AS commercial
 ORDER BY d.downloads DESC, d.id
 WITH l, sp.speakers AS speakers_in_country,
      collect(DISTINCT CASE WHEN commercial THEN d.id END) AS commercial_ids,
-     count(DISTINCT CASE WHEN NOT commercial THEN d.id END) AS other_datasets
+     count(DISTINCT CASE WHEN NOT commercial THEN d.id END) AS other_datasets,
+     collect(DISTINCT CASE WHEN commercial AND d.caveat IS NOT NULL
+                           THEN d.id + ': ' + d.caveat END) AS dataset_caveats,
+     count(DISTINCT CASE WHEN commercial AND d.caveat IS NULL THEN d.id END)
+       AS verified_commercial_datasets
 WHERE size(commercial_ids) > 0
 OPTIONAL MATCH (m:Model)-[:COVERS]->(l)
 WHERE EXISTS { (m)-[:FOR_TASK]->(:Task {name: $task}) }
-WITH l, speakers_in_country, commercial_ids, other_datasets,
+WITH l, speakers_in_country, commercial_ids, other_datasets, dataset_caveats,
+     verified_commercial_datasets,
      count(DISTINCT m.id) AS all_models,
      count(DISTINCT CASE WHEN m.language_count <= $max_langs THEN m.id END) AS targeted_models,
      count(DISTINCT CASE WHEN m.language_count <= $max_langs AND m.base_verdict = 'INCOMPLETE'
                          THEN m.id END) AS unverified
-WITH l, speakers_in_country, commercial_ids, other_datasets,
+WITH l, speakers_in_country, commercial_ids, other_datasets, dataset_caveats,
+     verified_commercial_datasets,
      CASE
        WHEN all_models = 0 THEN 'DATA_ONLY'
        WHEN targeted_models = 0 THEN 'MULTILINGUAL_ONLY'
@@ -380,7 +416,8 @@ WITH l, speakers_in_country, commercial_ids, other_datasets,
      END AS status
 RETURN l.name AS language, l.glottocode AS glottocode, status,
        size(commercial_ids) AS commercial_datasets, commercial_ids[0..5] AS example_datasets,
-       other_datasets, speakers_in_country, l.description_level AS description_level
+       other_datasets, speakers_in_country, l.description_level AS description_level,
+       dataset_caveats, verified_commercial_datasets
 ORDER BY speakers_in_country IS NULL, speakers_in_country DESC, commercial_datasets DESC,
          language
 ```
@@ -391,6 +428,13 @@ when its own licence has `commercial = true`; unknown licences count in `other_d
 Dataset licences and language tags are self-reported, some "datasets" are benchmark result
 repositories, and share-alike terms (CC-BY-SA) still apply. Verified result: 14 Ugandan
 languages, led by Kenyi, Chiga, Lugbara and Teso.
+
+`dataset_caveats` lists the counted commercial datasets that carry a caveat (`id: caveat`),
+and `verified_commercial_datasets` counts the commercial datasets with none (see
+[Known dataset caveats](#known-dataset-caveats)). Neither changes `commercial_datasets` or
+which languages are returned. For UG, 8 of the 14 rows have `verified_commercial_datasets = 0`
+because their only commercial dataset is the Peacockery upload; state that caveat when
+recommending them. Across UG, KE and TZ, `ready_verified` in `atlas summary` is 6, 5 and 4.
 
 ## 9. Self-reported WER/CER for one language
 
@@ -459,3 +503,67 @@ never counted. `training_split` rows are shown and never counted. Rows are ranke
 dataset, metric and scale; `lowest_in_group` marks the lowest value there. Compare values
 only within one dataset and split, and treat `scale = 'unknown'` as either a fraction or a
 percentage.
+
+## 10. Highest-leverage fix
+
+<!-- recipe: leverage -->
+
+Parameters:
+
+```json
+{
+  "country": "UG",
+  "task": "asr",
+  "max_langs": 100,
+  "speech": true
+}
+```
+
+```cypher
+MATCH (:Country {code: $country})<-[:SPOKEN_IN]-(l:Language)
+WHERE NOT ($speech AND l.family = 'sign1238')
+MATCH (l)<-[:COVERS]-(m:Model)-[:FOR_TASK]->(:Task {name: $task})
+WHERE m.language_count <= $max_langs AND m.base_verdict IN ['INCOMPLETE', 'BLOCKED']
+WITH DISTINCT m
+MATCH p = (m)-[:DERIVED_FROM*0..]->(a:Model)
+WITH m, a, min(length(p)) AS depth
+OPTIONAL MATCH (a)-[:LICENSED_AS]->(lic:License)
+WITH m, a,
+     CASE
+       WHEN lic.commercial = false THEN 'non-commercial'
+       WHEN depth > 0 AND lic.derivatives = false THEN 'no-derivatives'
+       WHEN coalesce(a.stub, false) THEN 'unavailable'
+       WHEN lic.commercial IS NULL THEN 'unknown-licence'
+     END AS issue
+WITH m, collect(DISTINCT CASE WHEN issue IS NOT NULL THEN a.id END) AS issue_links
+MATCH (m)-[:COVERS]->(l:Language)-[:SPOKEN_IN]->(:Country {code: $country})
+WHERE NOT ($speech AND l.family = 'sign1238')
+WITH m, issue_links, l,
+     size(issue_links) = 1 AND issue_links[0] = m.chain_issue_at AS fixable,
+     EXISTS {
+       MATCH (l)<-[:COVERS]-(c:Model)-[:FOR_TASK]->(:Task {name: $task})
+       WHERE c.language_count <= $max_langs AND c.base_verdict = 'CLEAR'
+     } AS covered
+ORDER BY l.name, m.id
+WITH m.chain_issue_at AS link, m.chain_issue AS issue,
+     collect(DISTINCT m.id) AS models,
+     collect(DISTINCT CASE WHEN fixable AND NOT covered THEN l.name END) AS languages
+RETURN link, issue, size(languages) AS languages_gained, languages, models
+ORDER BY languages_gained DESC, size(models) DESC, link
+```
+
+CLI: `./target/release/atlas --json leverage --country UG --task asr`.
+Each row is one link (`chain_issue_at`) holding back targeted INCOMPLETE or BLOCKED models
+for the country's languages, with the issue there (`unavailable`, `unknown-licence`,
+`non-commercial`, `no-derivatives`), the affected models, and the languages that would gain
+a commercially CLEAR targeted model if that link alone were fixed. A model only adds
+languages when that link is the only issue anywhere in its chain, and a language counts
+only if no CLEAR targeted model covers it yet. Rows are ordered by languages gained.
+Verified result for UG: `huwenjie333/whisper-v3-ft-af51-0903` (unavailable) first with 9
+languages (Amba (Uganda), Chiga, Konzo, Lendu, Lugbara, Masaaba, Ruuli, Teso, Tooro), via
+`Sunbird/SunflowerASR-51-african-languages` and one LoRA derivative; then
+`Sunbird/asr-whisper-large-v2-salt` and `jq/whisper-large-v3-salt-plus-xog-myx-kin-swa`
+(unknown licence) with 2 each (Lugbara, Teso). This assumes the fixed link's own unseen
+chain is clean: if huwenjie333's base proved non-commercial, the gain would be
+NON_COMMERCIAL_ONLY, not COVERED. "Fixed" means made public with a licence allowing
+commercial use and derivatives; it is not a claim that anyone will do so.

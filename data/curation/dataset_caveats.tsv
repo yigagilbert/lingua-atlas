@@ -1,0 +1,3 @@
+dataset_id	caveat	note	source_url	checked
+Peacockery/mozilla-common-voice-spontaneous-speech-asr-shared-task	rehosted_restricted	Re-upload of Mozilla Common Voice data labelled CC0-1.0; the original is distributed only through Mozilla Data Collective, whose terms prohibit re-hosting it on other platforms.	https://mozilladatacollective.com/terms	2026-12-03
+waxal-benchmarking/waxalnet-asr-results	not_training_data	Evaluation outputs (per-utterance transcripts and analysis) behind a benchmark paper; the card says no audio is included.	https://huggingface.co/datasets/waxal-benchmarking/waxalnet-asr-results	2026-12-03

@@ -86,10 +86,35 @@ on all 1,129. The build matches 103 datasets already in the store (57 of them st
 adds 23 stubs for datasets referenced only by results. Scale handling and the language
 mapping are described in [`docs/schema.md`](../docs/schema.md).
 
+## Curated dataset caveats
+
+| Field | Value |
+|---|---|
+| File | `data/curation/dataset_caveats.tsv` (committed) |
+| Curated by | the author, by hand; not fetched |
+| Columns | `dataset_id`, `caveat` (`rehosted_restricted` or `not_training_data`), `note`, `source_url`, `checked` |
+| Rows | 2, both checked 3 December 2026 |
+| Build | `atlas build ... --caveats data/curation/dataset_caveats.tsv`; fails if a row names a dataset that isn't in the store |
+
+Each row records something a dataset's own metadata gets wrong, with the public page that
+shows it and the date it was checked:
+
+- `Peacockery/mozilla-common-voice-spontaneous-speech-asr-shared-task` (`rehosted_restricted`):
+  labelled CC0-1.0, but the data is Mozilla Common Voice, distributed only through Mozilla
+  Data Collective, whose [terms](https://mozilladatacollective.com/terms) prohibit hosting
+  it on other platforms.
+- `waxal-benchmarking/waxalnet-asr-results` (`not_training_data`): evaluation outputs behind
+  a benchmark paper; its [card](https://huggingface.co/datasets/waxal-benchmarking/waxalnet-asr-results)
+  says no audio is included.
+
+Public pages only; not legal advice. A caveat changes no licence or status; it adds the
+`caveat*` properties and the columns described in [`docs/schema.md`](../docs/schema.md).
+
 ## Checksums
 
 `data/CHECKSUMS.sha256` records the SHA-256 of `data/raw/hf.jsonl`,
-`data/raw/linguameta.tsv`, `data/raw/evals.jsonl` and `data/atlas.rl` for the committed snapshot. Verify with:
+`data/raw/linguameta.tsv`, `data/raw/evals.jsonl`, `data/curation/dataset_caveats.tsv` and
+`data/atlas.rl` for the committed snapshot. Verify with:
 
 ```bash
 shasum -a 256 -c data/CHECKSUMS.sha256
@@ -102,12 +127,13 @@ relationship instead. For the committed store:
 
 | Field | Value |
 |---|---|
-| `atlas digest` | `a41b121fd0f72b2008b86aab6314153094226d73844accaeec4912d6a4936ab6` |
+| `atlas digest` | `a94ae3d8f55b2dbb4bd3f3487f4ed25240c9c9c5dae393b09d5616b027c35c67` |
 | Nodes | 39,267 |
 | Relationships | 714,856 |
 
 A rebuild with `--hf data/raw/hf.jsonl --speakers data/raw/linguameta.tsv --evals
-data/raw/evals.jsonl` from Glottolog v5.4 must print the same digest.
+data/raw/evals.jsonl --caveats data/curation/dataset_caveats.tsv` from Glottolog v5.4 must
+print the same digest.
 
 After a rebuild, regenerate it with
-`shasum -a 256 data/raw/hf.jsonl data/raw/linguameta.tsv data/raw/evals.jsonl data/atlas.rl > data/CHECKSUMS.sha256`.
+`shasum -a 256 data/raw/hf.jsonl data/raw/linguameta.tsv data/raw/evals.jsonl data/curation/dataset_caveats.tsv data/atlas.rl > data/CHECKSUMS.sha256`.

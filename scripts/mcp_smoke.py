@@ -126,8 +126,8 @@ def documented_recipes():
                for key, parameters, statement in re.findall(pattern, source, re.S)]
     if [key for key, _, _ in recipes] != [
             "coverage", "models", "lineage", "nearest", "incomplete", "blocked",
-            "speakers", "ready", "evals"]:
-        raise ValueError("Expected exactly the nine documented agent recipes")
+            "speakers", "ready", "evals", "leverage"]:
+        raise ValueError("Expected exactly the ten documented agent recipes")
     return recipes
 
 
@@ -179,6 +179,10 @@ def recipe_checks(client):
         elif key == "evals":
             cli = atlas_json("evals", parameters["lang"], "--task", parameters["task"],
                              "--max-langs", str(parameters["max_langs"]))
+        elif key == "leverage":
+            cli = atlas_json("leverage", "--country", parameters["country"],
+                             "--task", parameters["task"],
+                             "--max-langs", str(parameters["max_langs"]))
         elif key == "nearest":
             cli = atlas_json("nearest", parameters["lang"], "--task", parameters["task"],
                              "--commercial", "-k", str(parameters["k"]),
@@ -226,6 +230,32 @@ def recipe_checks(client):
             check["gaps_evaluated_clear"] = expected
             check["models_counted"] = counted
             check["pass"] &= expected == counted and expected > 0
+        if key == "ready":
+            # Caveats: the Peacockery upload carries its curated caveat, the recipe
+            # returns the caveat columns, and summary's ready_verified counts the rows
+            # with at least one commercial dataset that has no caveat.
+            peacockery = "Peacockery/mozilla-common-voice-spontaneous-speech-asr-shared-task"
+            caveat = read(client, "MATCH (d:Dataset {id: $id}) RETURN d.caveat AS caveat",
+                          {"id": peacockery})
+            summary = atlas_json("summary", "--task", parameters["task"],
+                                 "--countries", parameters["country"],
+                                 "--thresholds", str(parameters["max_langs"]))
+            country = next(row for row in summary if row["country"] == parameters["country"]
+                           and row["max_langs"] == parameters["max_langs"])
+            verified = sum(1 for row in rows if row["verified_commercial_datasets"] > 0)
+            check["peacockery_caveat"] = caveat
+            check["summary_ready_verified"] = country["ready_verified"]
+            check["rows_verified"] = verified
+            check["pass"] &= (caveat == [{"caveat": "rehosted_restricted"}]
+                              and all("dataset_caveats" in row for row in rows)
+                              and any(row["dataset_caveats"] for row in rows)
+                              and country["ready"] == len(rows)
+                              and country["ready_verified"] == verified)
+        if key == "leverage":
+            first = rows[0] if rows else {}
+            check["first_row"] = first
+            check["pass"] &= (first.get("link") == "huwenjie333/whisper-v3-ft-af51-0903"
+                              and first.get("languages_gained") == 9)
         if key == "blocked":
             example = next(row for row in rows if row["model"] == "Bateesa/mms-300m-ugandan")
             verdict = atlas_json("lineage", example["model"])["base_chain_verdict"]
