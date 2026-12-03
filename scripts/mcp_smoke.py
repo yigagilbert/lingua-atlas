@@ -126,8 +126,8 @@ def documented_recipes():
                for key, parameters, statement in re.findall(pattern, source, re.S)]
     if [key for key, _, _ in recipes] != [
             "coverage", "models", "lineage", "nearest", "incomplete", "blocked",
-            "speakers", "ready"]:
-        raise ValueError("Expected exactly the eight documented agent recipes")
+            "speakers", "ready", "evals"]:
+        raise ValueError("Expected exactly the nine documented agent recipes")
     return recipes
 
 
@@ -176,6 +176,9 @@ def recipe_checks(client):
             cli = atlas_json("ready", "--country", parameters["country"],
                              "--task", parameters["task"],
                              "--max-langs", str(parameters["max_langs"]))
+        elif key == "evals":
+            cli = atlas_json("evals", parameters["lang"], "--task", parameters["task"],
+                             "--max-langs", str(parameters["max_langs"]))
         elif key == "nearest":
             cli = atlas_json("nearest", parameters["lang"], "--task", parameters["task"],
                              "--commercial", "-k", str(parameters["k"]),
@@ -211,6 +214,18 @@ def recipe_checks(client):
             expected = [row["glottocode"] for row in expected[:parameters["k"]]]
             check["independent_gaps_glottocodes"] = expected
             check["pass"] &= [row["glottocode"] for row in rows] == expected
+        if key == "evals":
+            # Independent check: models whose rows count must be exactly gaps'
+            # evaluated_clear for the same language.
+            iso = parameters["lang"]
+            country = "UG"  # the example language (lug) is Ugandan
+            gaps = atlas_json("gaps", "--country", country, "--task", parameters["task"],
+                              "--max-langs", str(parameters["max_langs"]))
+            expected = next(row["evaluated_clear"] for row in gaps if row["iso"] == iso)
+            counted = len({row["model"] for row in rows if row["counts"]})
+            check["gaps_evaluated_clear"] = expected
+            check["models_counted"] = counted
+            check["pass"] &= expected == counted and expected > 0
         if key == "blocked":
             example = next(row for row in rows if row["model"] == "Bateesa/mms-300m-ugandan")
             verdict = atlas_json("lineage", example["model"])["base_chain_verdict"]

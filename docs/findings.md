@@ -17,7 +17,7 @@ Every number below comes from the committed store and the command shown with it.
 3. **A model's own licence isn't enough.** 714 models in the snapshot declare a licence that
    allows commercial use but either inherit a restriction (76) or can't be verified (638)
    through their base-model chains.
-4. **Most of Uganda's gap is fixable metadata.** Nine Ugandan languages are `INCOMPLETE`:
+4. **A fixable part of Uganda's gap is metadata.** Nine Ugandan languages are `INCOMPLETE`:
    targeted models exist, but none has a verifiable chain. All nine trace back to three
    Sunbird models whose chains end in a missing or unlicensed base model.
 5. **The family tree gives transfer candidates, but fewer once licences count.** 30 of
@@ -38,6 +38,14 @@ Every number below comes from the committed store and the command shown with it.
    each in Uganda). Counting everything, 24 pairs qualify (14, 6, 4). The other 9 rest
    only on a Hugging Face re-upload of Mozilla Common Voice data labelled CC0-1.0, whose
    original terms forbid re-hosting; they are unverified.
+
+8. **Few covered languages have a usable self-reported error rate.** 4 of Uganda's 7
+   `COVERED` languages, 4 of Kenya's 11 and 5 of Tanzania's 9 have at least one
+   commercially clear targeted model whose card reports a WER or CER that can be tied to
+   the language (by its dataset config, or by a dataset whose only language in common with
+   the model is this one), on a split that isn't a training split. Acoli, Soga and Adhola,
+   all `COVERED` in Uganda, have none. Every result is self-reported and none is verified
+   by Hugging Face (section 9).
 
 ## Method
 
@@ -436,7 +444,8 @@ and will not try to identify speakers. MDC's [terms](https://mozilladatacollecti
 forbid mirroring datasets elsewhere, and its
 [FAQ](https://community.mozilladatacollective.com/faq-can-i-get-the-common-voice-or-other-mdc-datasets-from-other-platforms-like-github-or-hugging-face/)
 says Common Voice is available only through MDC. So the re-upload's bare CC0 label doesn't
-carry the original's conditions, and the upload itself appears to breach them. Treat the
+carry the original's conditions. MDC's terms prohibit re-hosting, and this copy is
+hosted on Hugging Face. Treat the
 nine pairs that depend on it as unverified. The data may still be usable by downloading it
 from MDC under MDC's terms; the atlas sees only Hugging Face, so it can't count that route.
 (Public pages only; checked 2 December 2026; not legal advice.)
@@ -470,10 +479,104 @@ Readings:
   commercial use but can impose terms on derived works; how they apply to trained models is
   unsettled.
 
+## 9. Evidence of quality
+
+Sections 1–8 count models that exist. This section asks which of them publish an error
+rate. The source is the `model-index` block of each model card, fetched for the 1,853
+targeted ASR models in the snapshot (`atlas fetch-evals --task asr`, 2 December 2026;
+`data/SOURCES.md`). 470 of them report at least one result; 1,129 results were loaded.
+
+A language counts as *evaluated* when at least one targeted model with a `CLEAR` chain
+reports a WER or CER for it on a split that isn't a training split (`evaluated_clear` in
+`atlas gaps`). A result is for the language only if its dataset config names the language,
+or it has no language config, its dataset is one the atlas fetched that lists the language,
+and that is the only language both the model's card and the dataset list. A result with no
+config on a dataset that shares several languages with the model is "language ambiguous";
+one that matches nothing is "language unknown". Both stay in `atlas evals` and neither
+counts. A card that lists only one language is not enough on its own (rule in
+`docs/schema.md`).
+
+`atlas summary` (column `covered_evaluated`, threshold 100; the same at 50 and 200; at 10,
+Kenya has 10 and Tanzania 8 `COVERED` languages, with 4 and 5 evaluated):
+
+| Country | `COVERED` | with a self-reported WER/CER from a CLEAR targeted model |
+|---|---:|---:|
+| Uganda | 7 | 4 (Ganda, Kinyarwanda, Nyankole, Swahili) |
+| Kenya | 11 | 4 (Kikuyu, Luo, Somali, Swahili) |
+| Tanzania | 9 | 5 (Kinyarwanda, Luo, Nyankole, Swahili, Standard Arabic) |
+
+The names come from `atlas gaps --country <CC> --task asr` (`status = COVERED`,
+`evaluated_clear > 0`). Some rest on one result. Luo's only counted result is from
+`Clement33/whisper-small-dv` on `google/fleurs` with no language config. The card lists
+only Luo, and Luo is one of the languages FLEURS lists, so Luo is the only language the two
+share and the result is attributed to it; the card itself doesn't say which FLEURS language
+was measured. Somali's is one result from `khederwaaOne/whisper-small-somali-01`
+(`google/fleurs`, config `so_so`, no split given). Kikuyu's counted results come from two
+models reporting on `google/WaxalNLP` with config `kik_tts`, the name of a text-to-speech
+subset (`atlas evals luo|som|kik --task asr`).
+
+Uganda's evaluated `COVERED` languages, with the lowest WER among counted results on the
+**percent** scale (`atlas evals <iso> --task asr`, rows with `counts = true`,
+`metric = 'wer'`, `scale = 'percent'`). "–" means the card gave no config or split.
+
+| Language | models counted | lowest WER (percent) | dataset | config | split | model |
+|---|---:|---:|---|---|---|---|
+| Ganda (`lug`) | 10 | 7.53 % | `common_voice` | `lg` | – | `indonesian-nlp/wav2vec2-luganda` |
+| Kinyarwanda (`kin`) | 6 | 16.19 % | `mozilla-foundation/common_voice_9_0` | `rw` | test | `nvidia/stt_rw_conformer_transducer_large` |
+| Nyankole (`nyn`) | 2 | 55.48 % | `tericlabs` | `nyn` | test | `Tobius/Fine_tuned_kinyarwanda` |
+| Swahili (`swh`) | 36 | 13.52 % | `keystats/swahili_asr_data` | – | test | `Finiflowlabs/sauti-asr-v1` |
+
+Readings:
+
+- **The rows measure different things.** Ganda's 7.53 % is on an old Common Voice release
+  with no split stated; Kinyarwanda's 16.19 % is on Common Voice 9's test split; Swahili's
+  13.52 % is on a dataset that lists Swahili, with no config. None of these can be
+  compared with each other.
+- **Nyankole's best is weak.** Both counted models report on `tericlabs` with config
+  `nyn`; the lower one is named `Fine_tuned_kinyarwanda`, and its card lists only Nyankole.
+- **Self-reported tags shape all of this.** The language list on a card is whatever its
+  author entered, and some lists don't match what the model's name suggests:
+  `Clement33/whisper-small-dv` lists only Luo, and `MubarakB/whisper-base-en-v1` lists only
+  Nyankole. The atlas takes card metadata as given. Such entries are illustrations of the
+  self-reported-metadata limitation, not judgments about the models or their authors.
+- **Scale is often unstated.** Of the 955 WER results loaded, 159 have an unknown scale (a
+  value below 2 with no `%`, or a placeholder such as 99999999999999). They are listed in
+  `atlas evals` with their scale and ranked only against other unknown-scale values; the
+  table above uses percent-scale values only.
+- **Acoli, Soga and Adhola have no published error rate** from any commercially clear
+  targeted model, though all three are `COVERED`.
+
+What the correction changed. An earlier version of this section also counted a result when
+the card listed only one language, and counted training splits. That gave Kenya 5 evaluated
+languages instead of 4 and attributed results that were plainly about something else: a
+Kinyarwanda card's 8.1 % on LibriSpeech (English), and a Somali card's result whose config
+reads "config: hi, split: test". Under the current rule Giryama drops out (its only results
+are on training splits), and the per-language counts fall: Ganda 14 → 10, Kinyarwanda
+9 → 6, Swahili 43 → 36, Kikuyu 5 → 2, Somali 5 → 1, Nyankole 3 → 2, Standard Arabic
+192 → 128. Which languages are evaluated in Uganda and Tanzania didn't change. A further
+tightening, requiring the dataset route to point to a single shared language, relabelled
+10 results from two models elsewhere as "language ambiguous" and changed no number in this
+section (`atlas summary` and `atlas gaps`, compared before and after).
+
+Caveats, plainly:
+
+- **Self-reported.** These are numbers authors wrote on their own cards. Hugging Face marks
+  every one of the 1,129 results unverified. Nothing here re-ran a model.
+- **Not comparable across rows.** Different datasets, splits and text normalisation. A
+  lower number in one row doesn't mean a better model than another row. Compare only
+  within one dataset, split and scale, and even then check the normalisation.
+- **A missing result doesn't mean a bad model.** Most cards carry no `model-index` at all
+  (1,383 of the 1,853 targeted models), including well-known Ugandan models: Sunbird's
+  `asr-whisper-large-v3-salt` card has a `model-index` with no results.
+
 ## Limitations
 
 - **Existence, not quality.** The atlas records that a model exists, not how well it
-  performs. A `COVERED` language may still have a poor model.
+  performs. A `COVERED` language may still have a poor model. The only quality signal is
+  the self-reported WER/CER on model cards (section 9): unverified, measured on whatever
+  data and split the author chose, often without a stated scale, attributed to a language
+  only through the dataset config or the dataset's own language list, and absent for most
+  models.
 - **Self-reported metadata.** Language, task and licence tags on Hugging Face are written
   by authors and are sometimes wrong or missing. `INCOMPLETE` means "can't be verified from
   public metadata", not "unusable".

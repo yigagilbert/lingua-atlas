@@ -23,6 +23,7 @@ isolang = "2"
 rust_iso3166 = "0.2"
 serde_json = { version = "1", features = ["preserve_order"] }
 ureq = { version = "3", features = ["json"] }
+sha2 = "0.11"
 
 [profile.release]
 debug = false

@@ -29,7 +29,7 @@ use crate::licenses::classify;
 
 /// HF Hub API root. `HF_ENDPOINT` overrides the host (the variable HF's own tools use for
 /// mirrors), e.g. `HF_ENDPOINT=https://hf-mirror.com`.
-fn api() -> String {
+pub(crate) fn api() -> String {
     let host =
         std::env::var("HF_ENDPOINT").unwrap_or_else(|_| "https://huggingface.co".to_string());
     format!("{}/api", host.trim_end_matches('/'))
@@ -306,7 +306,7 @@ fn list_all(agent: &ureq::Agent, first: String, max: usize) -> Result<Vec<Json>>
     Ok(items)
 }
 
-fn get_json(agent: &ureq::Agent, url: &str) -> Result<Json> {
+pub(crate) fn get_json(agent: &ureq::Agent, url: &str) -> Result<Json> {
     get_page(agent, url).map(|(body, _)| body)
 }
 
@@ -326,7 +326,7 @@ fn merge(seen: &mut BTreeMap<(String, String), Json>, mut rec: Json) {
     seen.insert(key, rec);
 }
 
-fn write_jsonl(path: &Path, records: impl IntoIterator<Item = Json>) -> Result<usize> {
+pub(crate) fn write_jsonl(path: &Path, records: impl IntoIterator<Item = Json>) -> Result<usize> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }

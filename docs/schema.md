@@ -10,7 +10,7 @@ Give this file to an agent that queries the atlas over MCP.
 | `Language` | | extra label on every `Languoid` with `level = 'language'` |
 | `Country` | `code` (ISO 3166 alpha-2) | `name` |
 | `Model` | `id` (Hugging Face repo id) | `url`, `downloads`, `likes`, `last_modified`, `stub`, `language_count`, `base_verdict`, `chain_issue`, `chain_issue_at` |
-| `Dataset` | `id` (Hugging Face repo id) | `url`, `downloads`, `likes`, `last_modified`, `stub`, `language_count` |
+| `Dataset` | `id` (Hugging Face repo id, or the name a model card gave) | `url`, `downloads`, `likes`, `last_modified`, `stub`, `language_count`, `source` (`'model-index'` on stubs created from evaluation results) |
 | `Task` | `name` | e.g. `asr`, `tts`, `mt`, `speech-to-speech`, `language-modelling` |
 | `License` | `id` | `commercial` (true / false / null), `derivatives` (true / false / null), `family` (`permissive`, `copyleft`, `no-derivatives`, `restricted-use`, `non-commercial`, `unknown`) |
 
@@ -19,8 +19,11 @@ alike.
 
 ### Computed properties
 
-- **`stub`**: `true` when the node was referenced (as a base model or training set) but its
-  own metadata wasn't fetched. A stub has no licence; treat it as unknown.
+- **`stub`**: `true` when the node was referenced (as a base model, training set or
+  evaluation dataset) but its own metadata wasn't fetched. A stub has no licence; treat it
+  as unknown. Evaluation-dataset stubs (`source = 'model-index'`) keep the dataset as the
+  card named it; when that isn't a repo ID (e.g. "Kenyan Swahili held-out test set") the
+  stub has no `url`.
 - **`language_count`**: number of distinct languages on the card after normalising tags to
   ISO 639-3 (so `lg` and `lug` count once). Missing on stubs. Coverage queries treat a model
   as *targeted* when `language_count <= $max_langs` (default 100); a missing value is never
@@ -67,6 +70,65 @@ metadata.
 | `(:Model\|Dataset)-[:LICENSED_AS]->(:License)` | declared licence (exactly one per artifact) |
 | `(:Model)-[:DERIVED_FROM {how}]->(:Model)` | base model; `how` is `finetune`, `adapter`, `quantized`, `merge` or `base` |
 | `(:Model)-[:TRAINED_ON]->(:Dataset)` | declared training data |
+| `(:Model)-[:REPORTS {metric, value, value_fraction, scale, split, config, language_iso, training_split, shared_language_count, dataset_language_iso, raw_metric, metric_name, dataset_name, task_type, verified, source}]->(:Dataset)` | an evaluation result from the model card's `model-index` (one edge per reported metric); `source = 'model-card'` |
+
+### Evaluation results (`REPORTS`)
+
+Loaded only when the store is built with `--evals`. Every result is **self-reported** by the
+model's author (`verified` is Hugging Face's flag and is almost always false); nothing in the
+atlas re-runs or checks it.
+
+- **`metric`**: `wer` or `cer` when the card's metric type is `wer`/`cer` (any case) or
+  spelled out ("word error rate"); otherwise the type lower-cased. `raw_metric` is the type
+  exactly as written; `metric_name` is the card's display name.
+- **`value`**: the number as written. A string such as `"13.72%"` is read as 13.72.
+- **`scale`**: `percent`, `fraction` or `unknown`, decided per result from evidence in that
+  result only: `percent` if the value was written with `%`, the metric's type or name
+  contains `%`, or the value is from 2 to 1,000 (a fraction of 2 or more would mean two or
+  more errors per reference word); `fraction` if the type or name says "fraction";
+  otherwise `unknown`. A value below 2 without such a marker is `unknown`: 0.2 may be a
+  fraction or 0.2 %. So is anything above 1,000: some cards use 99999999999999 as a
+  placeholder. Metrics other than WER and CER are always `unknown`.
+- **`value_fraction`**: `value / 100` for `percent`, `value` for `fraction`, null for
+  `unknown`. Values are never rescaled otherwise. Compare `value_fraction`, not `value`.
+- **`config`**: the dataset config the card gave (`dataset.config`, or `dataset.args` when
+  there is no config, as older cards do).
+- **`language_iso`**: the language of `config` when it parses as a language code
+  (`lg`, `sw`, `lug_asr`, via the same code mapping as language tags) and names a `Language`
+  in the store; null otherwise. Some cards pack both fields into one string
+  ("config: hi, split: test"); then the `config:` part is used. Never inferred from the
+  dataset name.
+- **`split`**: as written.
+- **`training_split`**: true when the split starts with "train", ignoring case ("train",
+  "training", "train (held-out)", "train[:10%]"), or, with no split, when a packed config
+  says "split: train...". Such results are kept and shown, but never count as evidence.
+- **`shared_language_count`** and **`dataset_language_iso`** (computed at build time, only
+  for results with no `language_iso` on a fetched, non-stub dataset): how many languages
+  both the model and the dataset `COVER`, and that language's ISO code when there is
+  exactly one (null otherwise).
+- Datasets are matched by repo ID, exactly, or ignoring case when that picks out one
+  dataset already in the store. Old canonical names such as `common_voice` are not mapped to
+  `mozilla-foundation/...` repos.
+
+**`evaluated_clear`** (a GAPS column, no effect on the status): the number of targeted
+(`language_count <= $max_langs`) models with `base_verdict = 'CLEAR'` that cover the
+language for the task and have at least one `REPORTS` edge with `metric` `wer` or `cer`,
+not on a training split (`training_split = false`), that is for the language. A result is
+for language L only if:
+
+1. its `language_iso` equals L's `iso`, or
+2. it has no `language_iso`, its dataset is a fetched (non-stub) `Dataset` that `COVERS`
+   L in the store, and L is the only language that both the model and the dataset `COVER`
+   (`dataset_language_iso = L.iso`).
+
+Nothing else counts: not a result whose config names another language, not one on a stub
+dataset with no language config (e.g. a local test set), not one on a dataset that doesn't
+list L (e.g. LibriSpeech for a Kinyarwanda model), and not one with no config on a
+dataset that shares several languages with the model (e.g. FLEURS for a model listing two
+of its languages). `atlas evals` labels the last kind `attributed_by = 'language ambiguous'`
+and the others `'language unknown'`; both are shown and never counted. Rule 2 still trusts
+the card's and the dataset's language lists. The scale doesn't matter for the count. `summary`'s `covered_evaluated` is the number of COVERED languages
+with `evaluated_clear > 0`.
 
 ## Query rules for agents
 
@@ -80,3 +142,15 @@ metadata.
 - Data-ready: a language with no targeted `CLEAR` model but a targeted dataset
   (`d.language_count <= 100`) whose `License.commercial = true`. A null licence is never
   commercial.
+- Evaluation results are self-reported and measured on different datasets, splits and text
+  normalisations: don't rank models across rows, compare values only within one dataset,
+  split, metric and scale, and never read a missing result as a bad model.
+
+## Content digest
+
+`atlas digest` prints a SHA-256 over a canonical export of the store: one line per node
+(sorted labels, properties as a key-sorted map) and per relationship (type, start and end
+node by key property, properties), sorted bytewise. Integers are written in decimal, floats
+in shortest round-trip scientific form (`4.159e1`), strings JSON-escaped. Two builds from
+the same inputs give the same digest; their `.rl` files differ byte for byte because of
+Relate's storage layout.

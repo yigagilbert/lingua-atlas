@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use serde_json::Value as Json;
 
 use crate::db::{Row, Store};
-use crate::{glottolog, huggingface, linguameta, queries};
+use crate::{evals, glottolog, huggingface, linguameta, queries};
 
 #[derive(Debug)]
 pub struct BuildReport {
@@ -16,10 +16,12 @@ pub struct BuildReport {
     pub speakers: Option<linguameta::LoadReport>,
     /// Model counts per base-model chain verdict.
     pub verdicts: Vec<Row>,
+    /// Model-card evaluation results, if `--evals` was given (needs `--hf`).
+    pub evals: Option<evals::LoadReport>,
 }
 
 /// Build a new store at `store_path` from Glottolog and, optionally, a fetch-hf JSONL file
-/// and a LinguaMeta speaker TSV (written by `extract-linguameta`).
+/// a LinguaMeta speaker TSV (written by `extract-linguameta`) and a fetch-evals JSONL file.
 ///
 /// Every build starts from an empty store: it writes `<name>.building.rl` next to the target
 /// and renames it over the old store only on success, so stale facts never survive a rebuild
@@ -30,8 +32,14 @@ pub fn build(
     glottolog_dir: impl AsRef<Path>,
     hf: Option<&str>,
     speakers: Option<&str>,
+    evals: Option<&str>,
     dialects: bool,
 ) -> Result<BuildReport> {
+    if evals.is_some() && hf.is_none() {
+        anyhow::bail!(
+            "--evals needs --hf: evaluation results attach to models from the HF metadata"
+        );
+    }
     let target = store_path.as_ref().to_path_buf();
     let tmp = building_path(&target);
     if tmp.exists() {
@@ -57,11 +65,17 @@ pub fn build(
             }
             None => (None, Vec::new()),
         };
+        // After verdicts: loading results adds no models and never changes a verdict.
+        let evals = match evals {
+            Some(path) => Some(evals::load(&mut store, path)?),
+            None => None,
+        };
         BuildReport {
             glottolog,
             huggingface,
             speakers,
             verdicts,
+            evals,
         }
     };
     if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {

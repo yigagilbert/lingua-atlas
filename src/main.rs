@@ -4,7 +4,10 @@ use std::time::Instant;
 
 use anyhow::{bail, Result};
 use atlas::db::{Row, Store};
-use atlas::{build, huggingface, linguameta, queries, DEFAULT_HF, DEFAULT_SPEAKERS, DEFAULT_STORE};
+use atlas::{
+    build, evals, huggingface, linguameta, queries, DEFAULT_EVALS, DEFAULT_HF, DEFAULT_SPEAKERS,
+    DEFAULT_STORE,
+};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value as Json};
 
@@ -43,9 +46,23 @@ enum Command {
         /// Speaker figures TSV written by extract-linguameta
         #[arg(long)]
         speakers: Option<String>,
+        /// Model-card evaluation results written by fetch-evals (needs --hf)
+        #[arg(long)]
+        evals: Option<String>,
         /// Also load dialect-level languoids (as Languoid nodes, not Language)
         #[arg(long)]
         dialects: bool,
+    },
+    /// Fetch self-reported evaluation results (model-index) from the public model cards of
+    /// the store's targeted models for a task. Resumes an interrupted run; --fresh starts over.
+    FetchEvals {
+        #[arg(long, default_value = "asr")]
+        task: String,
+        #[arg(long, default_value = DEFAULT_EVALS)]
+        out: String,
+        /// Ignore earlier progress and refetch every model
+        #[arg(long)]
+        fresh: bool,
     },
     /// Fetch Hugging Face metadata for the languages of some countries.
     /// Resumes an interrupted run by default; --fresh refetches everything.
@@ -125,6 +142,13 @@ enum Command {
         #[arg(long, default_value = "asr")]
         task: String,
     },
+    /// Self-reported evaluation results (WER, CER, ...) of the models covering one language
+    Evals {
+        /// Glottocode or ISO 639-3 code
+        lang: String,
+        #[arg(long, default_value = "asr")]
+        task: String,
+    },
     /// Run a read-only Cypher query against the store
     Query { cypher: String },
     /// Look up a language by name, ISO code or glottocode
@@ -141,6 +165,10 @@ enum Command {
     },
     /// Store summary
     Stats,
+    /// SHA-256 over a canonical, sorted export of every node and relationship. Two builds
+    /// from the same inputs give the same digest even though the store files differ byte
+    /// for byte (Relate's storage layout)
+    Digest,
 }
 
 fn main() -> Result<()> {
@@ -150,11 +178,18 @@ fn main() -> Result<()> {
             glottolog: g,
             hf,
             speakers,
+            evals,
             dialects,
         } => {
             let started = Instant::now();
-            let report =
-                build::build(&cli.store, &g, hf.as_deref(), speakers.as_deref(), dialects)?;
+            let report = build::build(
+                &cli.store,
+                &g,
+                hf.as_deref(),
+                speakers.as_deref(),
+                evals.as_deref(),
+                dialects,
+            )?;
             println!("glottolog: {:?}", report.glottolog);
             if let Some(s) = &report.speakers {
                 println!("linguameta: {s:?}");
@@ -165,6 +200,9 @@ fn main() -> Result<()> {
                     "base-model chain verdicts: {}",
                     Json::Array(report.verdicts.iter().cloned().map(Json::Object).collect())
                 );
+            }
+            if let Some(e) = &report.evals {
+                println!("evals: {e:?}");
             }
             println!(
                 "built {} in {:.1}s",
@@ -219,6 +257,51 @@ fn main() -> Result<()> {
                     "{} languages failed: {}. Run the same command again to retry them.",
                     report.failed.len(),
                     report.failed.join(",")
+                );
+                std::process::exit(2);
+            }
+        }
+        Command::FetchEvals { task, out, fresh } => {
+            let models: Vec<String> = {
+                let mut store = Store::open(&cli.store, true)?;
+                store
+                    .rows(
+                        "MATCH (m:Model)-[:FOR_TASK]->(:Task {name: $task})
+                         WHERE m.stub = false AND m.language_count <= $max_langs
+                         RETURN DISTINCT m.id AS id ORDER BY id",
+                        json!({ "task": task, "max_langs": cli.max_langs }),
+                    )?
+                    .iter()
+                    .filter_map(|r| r["id"].as_str().map(String::from))
+                    .collect()
+            };
+            println!(
+                "{} targeted {task} models (cards listing at most {} languages) to fetch",
+                models.len(),
+                cli.max_langs
+            );
+            let r = evals::fetch(&models, &out, fresh)?;
+            println!(
+                "wrote {} result lines to {out}: {} models fetched now, {} already done, \
+                 {} with results, {} no longer public, {} identical lines merged",
+                r.results,
+                r.fetched,
+                r.skipped_done,
+                r.with_results,
+                r.unavailable.len(),
+                r.duplicates
+            );
+            if !r.skipped.is_empty() {
+                println!("skipped malformed entries: {:?}", r.skipped);
+            }
+            if !r.unavailable.is_empty() {
+                println!("no longer public: {}", r.unavailable.join(","));
+            }
+            if !r.failed.is_empty() {
+                eprintln!(
+                    "{} models failed: {}. Run the same command again to retry them.",
+                    r.failed.len(),
+                    r.failed.join(",")
                 );
                 std::process::exit(2);
             }
@@ -302,6 +385,18 @@ fn query(store_path: &str, as_json: bool, max_langs: i64, command: &Command) -> 
             queries::MODELS,
             json!({ "lang": lang, "task": task, "max_langs": max_langs }),
         )?,
+        Command::Evals { lang, task } => store.rows(
+            queries::EVALS,
+            json!({ "lang": lang, "task": task, "max_langs": max_langs }),
+        )?,
+        Command::Digest => {
+            let d = atlas::digest::digest(&mut store)?;
+            let mut row = Row::new();
+            row.insert("nodes".into(), json!(d.nodes));
+            row.insert("relationships".into(), json!(d.relationships));
+            row.insert("sha256".into(), json!(d.sha256));
+            vec![row]
+        }
         Command::Query { cypher } => store.rows(cypher, Json::Null)?,
         Command::Summary {
             countries,

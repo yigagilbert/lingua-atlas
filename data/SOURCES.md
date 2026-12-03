@@ -1,6 +1,6 @@
 # Data sources
 
-`data/atlas.rl` is built from three inputs. All are fixed, so the build is reproducible
+`data/atlas.rl` is built from four inputs. All are fixed, so the build is reproducible
 offline.
 
 ## Glottolog
@@ -69,14 +69,45 @@ unmatched, 0 conflicting; 5,610 of 5,773 country figures landed on a Glottolog e
 | Fields | repo ID, tags, card language and licence, pipeline tag, downloads, likes, last modified |
 | Access | unauthenticated public API only; no token is used or supported, so the snapshot holds only public metadata and anyone can reproduce it |
 
+## Hugging Face model-card evaluation results
+
+| Field | Value |
+|---|---|
+| File | `data/raw/evals.jsonl` (committed) |
+| Fetched | 2 December 2026 |
+| Endpoint | `GET https://huggingface.co/api/models/{id}?expand=model-index`, one request per model; returns only `_id`, `id` and the card's `model-index` (the same block as `cardData["model-index"]`) |
+| Command | `atlas fetch-evals --task asr --max-langs 100` |
+| Scope | the 1,853 non-stub ASR models in the store whose card lists at most 100 languages |
+| Result | 1,853 fetched (9 needed a second run after HTTP 429), none no longer public; 470 models with at least one result; 1,129 result lines (one per reported metric); 14 malformed entries skipped (6 non-numeric values, 5 results with no dataset, 3 `model-index` blocks that weren't lists) |
+| Access | unauthenticated public API only |
+
+Every result is self-reported by the model's author; Hugging Face's `verified` flag is false
+on all 1,129. The build matches 103 datasets already in the store (57 of them stubs) and
+adds 23 stubs for datasets referenced only by results. Scale handling and the language
+mapping are described in [`docs/schema.md`](../docs/schema.md).
+
 ## Checksums
 
 `data/CHECKSUMS.sha256` records the SHA-256 of `data/raw/hf.jsonl`,
-`data/raw/linguameta.tsv` and `data/atlas.rl` for the committed snapshot. Verify with:
+`data/raw/linguameta.tsv`, `data/raw/evals.jsonl` and `data/atlas.rl` for the committed snapshot. Verify with:
 
 ```bash
 shasum -a 256 -c data/CHECKSUMS.sha256
 ```
 
+**Content digest.** The `.rl` file is not byte-identical between builds of the same inputs
+(Relate's storage layout differs), so its checksum pins this particular file, not the
+output of a build. `atlas digest` hashes a canonical, sorted export of every node and
+relationship instead. For the committed store:
+
+| Field | Value |
+|---|---|
+| `atlas digest` | `a41b121fd0f72b2008b86aab6314153094226d73844accaeec4912d6a4936ab6` |
+| Nodes | 39,267 |
+| Relationships | 714,856 |
+
+A rebuild with `--hf data/raw/hf.jsonl --speakers data/raw/linguameta.tsv --evals
+data/raw/evals.jsonl` from Glottolog v5.4 must print the same digest.
+
 After a rebuild, regenerate it with
-`shasum -a 256 data/raw/hf.jsonl data/raw/linguameta.tsv data/atlas.rl > data/CHECKSUMS.sha256`.
+`shasum -a 256 data/raw/hf.jsonl data/raw/linguameta.tsv data/raw/evals.jsonl data/atlas.rl > data/CHECKSUMS.sha256`.
