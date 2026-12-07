@@ -1,5 +1,7 @@
 # Findings: speech recognition coverage in Uganda, Kenya and Tanzania
 
+All figures refer to snapshot v1.0.0 (digest `a94ae3d8f55b…`), data fetched 30 November–2 December 2026.
+
 Snapshot: Hugging Face Hub metadata fetched in early December 2026 (`data/raw/hf.jsonl`),
 Glottolog v5.4, LinguaMeta speaker figures at commit `452a21a` (`data/SOURCES.md`).
 Task: automatic speech recognition (`--task asr`).

@@ -9,6 +9,23 @@ Glottolog content is used under CC-BY-4.0: Hammarström, Forkel, Haspelmath and 
 *Glottolog* 5.4, Max Planck Institute for Evolutionary Anthropology (glottolog.org). The
 code is Apache-2.0 (see [`LICENSE`](../LICENSE)).
 
+## Snapshot
+
+| Field | Value |
+|---|---|
+| Snapshot | v1.0.0 ([release](https://github.com/yigagilbert/lingua-atlas/releases/tag/v1.0.0)) |
+| Glottolog | v5.4, commit `84977fc` (10 November 2026) |
+| Hugging Face metadata | language queries completed 30 November 2026 (progress file); base models and training datasets resolved 2 December 2026 (fetch log) |
+| Model-card evaluation results | fetched 2 December 2026 |
+| LinguaMeta | commit `452a21a` (1 August 2025), extracted 2 December 2026 |
+| Dataset caveats | checked 3 December 2026 |
+| `atlas digest` | `a94ae3d8f55b2dbb4bd3f3487f4ed25240c9c9c5dae393b09d5616b027c35c67` |
+| SHA-256 of `data/atlas.rl` | `aac3d85777f18e150bbd8fa7ef500220b239b82d19ccd8b7399cdf55117afa18` |
+
+All published findings ([`docs/findings.md`](../docs/findings.md)) refer to this snapshot.
+A later rebuild from a fresh Hugging Face fetch may differ, because the Hub changes; a
+rebuild from the committed inputs reproduces the digest above.
+
 ## Glottolog
 
 | Field | Value |
