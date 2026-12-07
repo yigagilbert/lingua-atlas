@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Render the README globe animation from the atlas's own data.
 
-Every dot is a Glottolog language at its published coordinates. Languages of Uganda, Kenya
+Every dot is a Glottolog language at its published coordinates (Glottolog has
+coordinates for most, not all, of the atlas's languages). Languages of Uganda, Kenya
 and Tanzania are coloured by their ASR status from `atlas gaps` (threshold 100). Writes
 PNG frames, then an animated WebP and a still poster (for reduced motion) with
 img2webp/cwebp.
@@ -61,6 +62,13 @@ def load_languages(glottolog):
             if row["Level"] == "language" and row["Latitude"] and row["Longitude"]:
                 out.append((row["Glottocode"], float(row["Latitude"]), float(row["Longitude"])))
     return out
+
+
+def store_language_count():
+    """The atlas's own language count (`atlas stats`), which the README also uses."""
+    rows = json.loads(subprocess.check_output(
+        [str(ROOT / "target/release/atlas"), "--json", "stats"], cwd=ROOT, text=True))
+    return int(rows[0]["languages"])
 
 
 def load_statuses():
@@ -174,7 +182,7 @@ def ease(t):
 def render(languages, statuses, font_dir, frames_dir, frames, start=0, count=0):
     s = SS
     cx, cy, r = CX * s, CY * s, R * s
-    base, body, text = static_layers(font_dir, len(languages))
+    base, body, text = static_layers(font_dir, store_language_count())
     mask = rounded_mask()
     lat = np.array([l[1] for l in languages])
     lon = np.array([l[2] for l in languages])

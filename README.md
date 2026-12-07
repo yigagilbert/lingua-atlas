@@ -14,16 +14,20 @@
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/globe-still.webp">
     <img src="docs/assets/globe.webp" width="100%"
-         alt="A slowly turning globe of 8,312 dots, one for each Glottolog language at its published coordinates. Around East Africa, the 234 plotted languages of Uganda, Kenya and Tanzania are coloured by speech-recognition status: 18 covered by a commercially usable model, 9 whose models have an incomplete licence chain, and 207 with no targeted, commercially usable model.">
+         alt="A slowly turning globe of 8,312 dots, one for each of the atlas's 8,623 languages that Glottolog gives coordinates for. Around East Africa, the 234 plotted languages of Uganda, Kenya and Tanzania are coloured by speech-recognition status: 18 covered by a commercially usable model, 9 whose models have an incomplete licence chain, and 207 with no targeted, commercially usable model.">
   </picture>
 </p>
 
 <p align="center">
-  <sub>Every dot is a Glottolog language at its published coordinates. Colours come from
+  <sub>Every dot is a Glottolog language at its published coordinates (8,312 of the atlas's
+  8,623 languages have them). Colours come from
   <code>atlas gaps --task asr</code> (threshold 100) for Uganda, Kenya and Tanzania; 10 of
   their 244 languages have no coordinates and aren't drawn. Rendered from the store by
   <a href="scripts/render_globe.py"><code>scripts/render_globe.py</code></a>.</sub>
 </p>
+
+**Snapshot:** [v1.0.0](https://github.com/yigagilbert/lingua-atlas/releases/tag/v1.0.0), the frozen
+data behind every published figure ([details](data/SOURCES.md#snapshot)).
 
 Lingua Atlas connects the Glottolog family tree of 8,600+ languages to the models and datasets
 published for them on Hugging Face, in one Relate graph file. It answers questions that need
@@ -48,20 +52,24 @@ Written in Rust, embedding Relate as a library. Built for the Relate by Neo4j Ha
 How this relates to earlier work on language coverage, licence supply chains and transfer:
 [Related work](docs/findings.md#related-work).
 
-## Why a graph, and why Relate
+## Why a graph
 
 Every question above is a path. Relatedness is a walk up and down the classification tree.
 Licence inheritance is a walk along `DERIVED_FROM` edges of any length. A table can store the
 facts but can't answer these questions without rebuilding the paths in application code.
 
-Relate runs inside the `atlas` binary, with no server, no driver and no network hop.
+## How it uses Relate
 
-**Mode: single file (`data/atlas.rl`).** The atlas is a reference dataset that people
-download, query and pass around, like a spreadsheet. One file means:
+Relate runs inside the `atlas` binary, embedded as a Rust library, with no server, no driver
+and no network hop.
 
-- researchers and funders can query it with no server, no signup and no internet connection;
-- the same file opens from the `atlas` binary and from the Relate CLI;
-- judges and users can inspect exactly what was built.
+**Mode: single file, at `data/atlas.rl`.** The whole atlas is one committed, checksummed
+file. The `atlas` CLI and the Relate MCP server both open that same file read-only, so a
+judge, researcher or agent queries exactly what was built, with no server, no signup and no
+internet connection. The file is rebuildable offline from the committed inputs
+(`atlas build`), and `atlas digest` verifies that a rebuild holds the same graph (see
+[Verify a rebuild](#rebuild-from-source)). The atlas is a reference dataset that people
+download, query and pass around, like a spreadsheet.
 
 A directory store would add nothing here, because the atlas is built in one batch and then
 read. In-memory mode would throw the build away on exit. (Relate picks single-file mode from
@@ -251,8 +259,8 @@ equal graphs. The input files (`hf.jsonl`, `linguameta.tsv`, `evals.jsonl`,
 `dataset_caveats.tsv`) do match their
 checksums byte for byte.
 
-To refresh the Hugging Face snapshot (needs a network; `HF_TOKEN` raises rate limits but
-isn't required, `HF_ENDPOINT` points at a mirror):
+To refresh the Hugging Face snapshot (needs a network; only public, unauthenticated
+requests are made, and `HF_ENDPOINT` points at a mirror):
 
 ```bash
 ./target/release/atlas fetch-hf --countries UG,KE,TZ,RW,SS,CD --fresh --resolve-lineage
@@ -321,7 +329,8 @@ only Python's standard library and the built `atlas` binary, and exits 0 when ev
 passes (all do on the committed store). The exact-ISO check runs the same Cypher through MCP
 and `atlas query`; that `find` is a substring lookup is recorded as a note. Relate's MCP
 `read_cypher` refuses statements with `CALL` subqueries, so the atlas queries offered as
-agent recipes avoid them. Tool input schemas: [`MCP_REPORT.md`](MCP_REPORT.md).
+agent recipes avoid them. The script's JSON output includes the server's `tools/list`
+response, with each tool's input schema.
 
 ### Tests
 
@@ -412,7 +421,10 @@ content digest that is equal across rebuilds. See [`tests/fixtures/README.md`](t
   `data/raw/linguameta.tsv`. Ritchie, van Esch, Okonkwo, Vashishth and Drummond,
   *LinguaMeta: Unified metadata for thousands of languages*, LREC-COLING 2024.
 
-Code: Apache-2.0 (see `LICENSE`).
+Code: Apache-2.0 (see [`LICENSE`](LICENSE)). Data: everything under `data/` is
+CC-BY-SA-4.0, because it includes LinguaMeta (CC-BY-SA-4.0); the Glottolog content in it is
+used under CC-BY-4.0 with the attribution above. Details in
+[`data/SOURCES.md`](data/SOURCES.md).
 
 ## Capabilities statement
 
