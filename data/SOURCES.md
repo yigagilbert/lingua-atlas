@@ -1,7 +1,13 @@
 # Data sources
 
-`data/atlas.rl` is built from four inputs. All are fixed, so the build is reproducible
+`data/atlas.rl` is built from five inputs. All are fixed, so the build is reproducible
 offline.
+
+**Licence of `data/`.** Everything under `data/`, including `data/atlas.rl`, is released
+under CC-BY-SA-4.0, because it includes LinguaMeta speaker figures (CC-BY-SA-4.0). The
+Glottolog content is used under CC-BY-4.0: Hammarström, Forkel, Haspelmath and Bank,
+*Glottolog* 5.4, Max Planck Institute for Evolutionary Anthropology (glottolog.org). The
+code is Apache-2.0 (see [`LICENSE`](../LICENSE)).
 
 ## Glottolog
 

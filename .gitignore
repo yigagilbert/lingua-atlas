@@ -1,7 +1,9 @@
-fetch.log
-data/raw/hf.progress
 /target/
 __pycache__/
-data/raw/evals.progress
-fetch-evals.log
 logs/
+*.log
+.DS_Store
+data/raw/*.progress
+data/*.building.rl
+REVIEW.md
+*_REPORT.md
