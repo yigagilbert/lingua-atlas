@@ -85,7 +85,7 @@ unmatched, 0 conflicting; 5,610 of 5,773 country figures landed on a Glottolog e
 | Field | Value |
 |---|---|
 | File | `data/raw/hf.jsonl` (committed) |
-| Fetched | early December 2026 |
+| Fetched | 30 November–2 December 2026 |
 | Command | `atlas fetch-hf --countries UG,KE,TZ,RW,SS,CD --resolve-lineage` |
 | Scope | every Glottolog language with an ISO 639-3 code spoken in those six countries |
 | Limit | 5,000 results per language tag, models and datasets |
