@@ -91,6 +91,29 @@ dataset.
 | `(:Model)-[:TRAINED_ON]->(:Dataset)` | declared training data |
 | `(:Model)-[:REPORTS {metric, value, value_fraction, scale, split, config, language_iso, training_split, shared_language_count, dataset_language_iso, raw_metric, metric_name, dataset_name, task_type, verified, source}]->(:Dataset)` | an evaluation result from the model card's `model-index` (one edge per reported metric); `source = 'model-card'` |
 
+### Language tags
+
+Hugging Face keeps language codes in the same list as every other tag, so `rag` can mean
+Logooli or retrieval-augmented generation. `COVERS` follows these rules:
+
+1. The card's `language` field and explicit `language:` tags decide.
+2. Only when a repo has neither are bare two- or three-letter tags used, and never ones the
+   author typed into the card's free-form `tags`, nor library and architecture names
+   (`rag`, `led`, `vit` and similar).
+3. In WAXAL and repos trained on it, `mas` is read as Masaaba (`myx`) and `sog` as Soga
+   (`xog`). WAXAL uses the codes of Maasai and Sogdian for them; its card says so for `sog`.
+
+Rejected tags are kept in `data/raw/hf.jsonl` as `ignored_language_tags`.
+
+### Task tags
+
+`FOR_TASK` follows the task the publisher chose, with one exception, made by hand in
+`TASK_CORRECTIONS` ([`src/huggingface.rs`](../src/huggingface.rs)). `UBC-NLP/Simba-SLID-49` is tagged as speech
+recognition, but its card gives its task as spoken language identification, and its config is a
+`HubertForSequenceClassification` whose outputs are 49 language labels. The store records it as
+`audio-classification`. `data/raw/hf.jsonl` keeps the publisher's tag; the correction is
+applied when the store is built. Other wrong task tags may remain.
+
 ### Evaluation results (`REPORTS`)
 
 Loaded only when the store is built with `--evals`. Every result is **self-reported** by the

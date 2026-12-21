@@ -26,8 +26,9 @@
   <a href="scripts/render_globe.py"><code>scripts/render_globe.py</code></a>.</sub>
 </p>
 
-**Snapshot:** [v1.0.0](https://github.com/yigagilbert/lingua-atlas/releases/tag/v1.0.0), the frozen
-data behind every published figure ([details](data/SOURCES.md#snapshot)).
+**Snapshot:** v1.1.0, the data behind every figure here except the globe, which still shows
+[v1.0.0](https://github.com/yigagilbert/lingua-atlas/releases/tag/v1.0.0) ([details](data/SOURCES.md#snapshot),
+[what changed](docs/findings.md)).
 
 Lingua Atlas connects the Glottolog family tree of 8,600+ languages to the models and datasets
 published for them on Hugging Face, in one Relate graph file. It answers questions that need

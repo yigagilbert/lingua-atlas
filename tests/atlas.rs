@@ -117,13 +117,7 @@ fn records() -> Vec<Json> {
     .unwrap();
     raw.iter()
         .chain(extra_records().iter())
-        .map(|r| {
-            huggingface::normalise(
-                r["kind"].as_str().unwrap(),
-                &r["info"],
-                r["queried"].as_str(),
-            )
-        })
+        .map(|r| huggingface::normalise(r["kind"].as_str().unwrap(), &r["info"]))
         .collect()
 }
 
@@ -819,7 +813,7 @@ fn eval_records() -> Vec<Json> {
     out.extend(
         extra
             .iter()
-            .map(|r| huggingface::normalise(r["kind"].as_str().unwrap(), &r["info"], None)),
+            .map(|r| huggingface::normalise(r["kind"].as_str().unwrap(), &r["info"])),
     );
     out
 }
@@ -1257,7 +1251,7 @@ fn highest_leverage_fix() {
     recs.extend(
         extra
             .iter()
-            .map(|r| huggingface::normalise(r["kind"].as_str().unwrap(), &r["info"], None)),
+            .map(|r| huggingface::normalise(r["kind"].as_str().unwrap(), &r["info"])),
     );
     write_jsonl(&jsonl, &recs);
     let store_path = dir.join("atlas.rl");
