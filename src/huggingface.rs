@@ -23,7 +23,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use serde_json::{json, Value as Json};
 
-use crate::codes::{query_tags, to_iso3};
+use crate::codes::{fix_waxal_code, is_waxal_dataset, query_tags, to_iso3};
 use crate::db::Store;
 use crate::licenses::classify;
 
@@ -49,9 +49,74 @@ fn task_name(raw: &str) -> String {
     .to_string()
 }
 
+/// Library, format and architecture tags that Hugging Face adds itself and that are also
+/// language codes: `rag` is Logooli, `led` is Lendu. Only consulted for repos whose card
+/// declares no language.
 const NOT_LANGUAGE_TAGS: &[&str] = &[
-    "jax", "tf", "onnx", "gguf", "mlx", "awq", "gptq", "peft", "ctc",
+    "jax", "tf", "onnx", "gguf", "mlx", "awq", "gptq", "peft", "ctc", "bit", "cvt", "dac", "dpr",
+    "dpt", "esm", "git", "glm", "led", "mra", "opt", "rag", "sam", "van", "vit", "xlm",
 ];
+
+/// Languages a repo declares (ISO 639-3), and the bare tags that look like language codes but
+/// aren't trusted.
+///
+/// Hugging Face mixes language codes into the same tag list as everything else, so a bare
+/// `rag` can mean Logooli or retrieval-augmented generation. The card's `language` field and
+/// explicit `language:` tags decide. Only when a repo has neither are bare tags used (Hugging
+/// Face infers some, e.g. for `opus-mt-en-lg`), and then never ones the author typed into the
+/// card's free-form `tags`, nor [`NOT_LANGUAGE_TAGS`].
+fn declared_languages(card: &Json, tags: &[String]) -> (BTreeSet<String>, BTreeSet<String>) {
+    let card_languages = strings(card.get("language"));
+    let explicit: Vec<&String> = tags.iter().filter(|t| t.starts_with("language:")).collect();
+    let mut langs: BTreeSet<String> = card_languages
+        .iter()
+        .chain(explicit.iter().copied())
+        .filter_map(|t| to_iso3(t))
+        .collect();
+    let declared = !card_languages.is_empty() || !explicit.is_empty();
+    let typed_by_author = strings(card.get("tags"));
+    let mut ignored = BTreeSet::new();
+    for tag in tags {
+        let looks_like_code =
+            (2..=3).contains(&tag.len()) && tag.chars().all(|c| c.is_ascii_lowercase());
+        let Some(iso3) = looks_like_code.then(|| to_iso3(tag)).flatten() else {
+            continue;
+        };
+        if langs.contains(&iso3) {
+            continue;
+        }
+        if declared || typed_by_author.contains(tag) || NOT_LANGUAGE_TAGS.contains(&tag.as_str()) {
+            ignored.insert(tag.clone());
+        } else {
+            langs.insert(iso3);
+        }
+    }
+    (langs, ignored)
+}
+
+/// Models whose Hugging Face task tag is wrong: repo ID, the task it claims, the real one. Each
+/// was checked by hand. `Simba-SLID-49` is tagged as speech recognition, but its card gives its
+/// task as spoken language identification and its config is a `HubertForSequenceClassification`
+/// whose outputs are 49 language labels.
+pub const TASK_CORRECTIONS: &[(&str, &str, &str)] =
+    &[("UBC-NLP/Simba-SLID-49", "asr", "audio-classification")];
+
+/// Apply [`TASK_CORRECTIONS`] to one record. Done when loading, so `hf.jsonl` keeps the task the
+/// publisher stated. Safe to apply twice.
+pub fn fix_wrong_tasks(rec: &mut Json) {
+    if rec["kind"] != "model" {
+        return;
+    }
+    for (id, wrong, right) in TASK_CORRECTIONS {
+        if rec["id"] == *id {
+            let tasks: BTreeSet<String> = strings(rec.get("tasks"))
+                .into_iter()
+                .map(|t| if t == *wrong { right.to_string() } else { t })
+                .collect();
+            rec["tasks"] = json!(tasks);
+        }
+    }
+}
 
 fn strings(value: Option<&Json>) -> Vec<String> {
     match value {
@@ -132,7 +197,7 @@ pub fn sanitize_refs(rec: &mut Json) {
 }
 
 /// Turn one HF API record into an atlas record. `kind` is "model" or "dataset".
-pub fn normalise(kind: &str, info: &Json, queried_iso3: Option<&str>) -> Json {
+pub fn normalise(kind: &str, info: &Json) -> Json {
     let id = info["id"]
         .as_str()
         .or(info["modelId"].as_str())
@@ -140,26 +205,7 @@ pub fn normalise(kind: &str, info: &Json, queried_iso3: Option<&str>) -> Json {
     let tags = strings(info.get("tags"));
     let card = info.get("cardData").cloned().unwrap_or(Json::Null);
 
-    let mut langs: BTreeSet<String> = strings(card.get("language"))
-        .iter()
-        .filter_map(|t| to_iso3(t))
-        .collect();
-    langs.extend(
-        tags.iter()
-            .filter(|t| t.starts_with("language:"))
-            .filter_map(|t| to_iso3(t)),
-    );
-    if langs.is_empty() {
-        langs.extend(
-            tags.iter()
-                .filter(|t| (2..=3).contains(&t.len()) && t.chars().all(|c| c.is_ascii_lowercase()))
-                .filter(|t| !NOT_LANGUAGE_TAGS.contains(&t.as_str()))
-                .filter_map(|t| to_iso3(t)),
-        );
-    }
-    if let Some(q) = queried_iso3 {
-        langs.insert(q.to_string());
-    }
+    let (langs, ignored) = declared_languages(&card, &tags);
 
     let license_id = card["license"].as_str().map(String::from).or_else(|| {
         tags.iter()
@@ -210,8 +256,39 @@ pub fn normalise(kind: &str, info: &Json, queried_iso3: Option<&str>) -> Json {
         "likes": info.get("likes"),
         "last_modified": info.get("lastModified"),
     });
+    // Kept so the language rule can be re-checked without a new fetch.
+    if !ignored.is_empty() {
+        rec["ignored_language_tags"] = json!(ignored);
+    }
     sanitize_refs(&mut rec);
+    fix_waxal_languages(&mut rec);
     rec
+}
+
+/// Replace the wrong language codes that WAXAL and repos trained on it use (see
+/// [`crate::codes::WAXAL_CODES`]). Maasai models trained on other data keep `mas`. Models
+/// trained on WAXAL and on real Maasai data would be mislabelled; none is known. Safe to
+/// apply twice.
+pub fn fix_waxal_languages(rec: &mut Json) {
+    let id = rec["id"].as_str().unwrap_or_default();
+    let from_waxal = is_waxal_dataset(id)
+        || id.starts_with("waxal-benchmarking/")
+        || strings(rec.get("trained_on"))
+            .iter()
+            .any(|d| is_waxal_dataset(d));
+    if from_waxal {
+        let langs: BTreeSet<String> = strings(rec.get("languages"))
+            .iter()
+            .map(|l| fix_waxal_code(l).to_string())
+            .collect();
+        rec["languages"] = json!(langs);
+    }
+}
+
+/// Whether a record is really for the language it was found under. Hugging Face's filter
+/// matches any tag, so a search for `rag` mostly returns retrieval-augmented generation.
+fn is_for(rec: &Json, iso3: &str) -> bool {
+    strings(rec.get("languages")).iter().any(|l| l == iso3)
 }
 
 /// Fields requested from list endpoints. Asking for only these (instead of `full=true`)
@@ -370,17 +447,18 @@ fn fetch_language(agent: &ureq::Agent, iso3: &str, max_per_tag: usize) -> Result
             expand(MODEL_FIELDS)
         );
         for info in list_all(agent, models, max_per_tag)? {
-            records.push(normalise("model", &info, Some(iso3)));
+            records.push(normalise("model", &info));
         }
         let datasets = format!(
             "{root}/datasets?filter=language:{tag}&limit={page}{}",
             expand(DATASET_FIELDS)
         );
         for info in list_all(agent, datasets, max_per_tag)? {
-            records.push(normalise("dataset", &info, Some(iso3)));
+            records.push(normalise("dataset", &info));
         }
         sleep(Duration::from_millis(200));
     }
+    records.retain(|r| is_for(r, iso3));
     Ok(records)
 }
 
@@ -408,7 +486,8 @@ pub fn fetch(
     let mut done: BTreeSet<String> = BTreeSet::new();
     let mut seen: BTreeMap<(String, String), Json> = BTreeMap::new();
     if !fresh && out.exists() {
-        for rec in read_jsonl(out)? {
+        for mut rec in read_jsonl(out)? {
+            fix_waxal_languages(&mut rec);
             seen.insert(key(&rec), rec);
         }
         if let Ok(text) = fs::read_to_string(&progress) {
@@ -531,7 +610,7 @@ pub fn resolve_lineage(path: impl AsRef<Path>, max_rounds: usize) -> Result<Reso
             let url = format!("{}/{}s/{id}", api(), kind);
             match get_json(&agent, &url) {
                 Ok(info) => {
-                    records.insert((kind.clone(), id), normalise(&kind, &info, None));
+                    records.insert((kind.clone(), id), normalise(&kind, &info));
                     if kind == "model" {
                         report.models += 1
                     } else {
@@ -620,6 +699,8 @@ pub fn load_records(store: &mut Store, records: &[Json]) -> Result<LoadReport> {
             let id = r["license"]["id"].as_str().map(String::from);
             r["license"] = classify(id.as_deref()).to_json();
             sanitize_refs(&mut r);
+            fix_waxal_languages(&mut r);
+            fix_wrong_tasks(&mut r);
             r
         })
         .collect();
@@ -674,6 +755,93 @@ mod tests {
     }
 
     #[test]
+    fn tags_that_only_look_like_languages_are_ignored() {
+        let case = |info: Json| {
+            let rec = normalise("model", &info);
+            (
+                rec["languages"].clone(),
+                rec["ignored_language_tags"].clone(),
+            )
+        };
+        // Retrieval-augmented generation isn't Logooli, and `mcp` isn't Makaa.
+        assert_eq!(
+            case(
+                json!({ "id": "a/whisper-rag", "tags": ["onnx", "rag", "mcp"],
+                         "cardData": { "tags": ["rag", "mcp"] } })
+            ),
+            (json!([]), json!(["mcp", "rag"]))
+        );
+        // A declared language wins over stray tags, whoever added them.
+        assert_eq!(
+            case(json!({ "id": "a/b", "tags": ["en", "ifm"],
+                         "cardData": { "language": ["en"], "tags": ["ifm"] } })),
+            (json!(["eng"]), json!(["ifm"]))
+        );
+        // Architecture tags added by Hugging Face.
+        assert_eq!(
+            case(json!({ "id": "a/led-base", "tags": ["led"] })),
+            (json!([]), json!(["led"]))
+        );
+        // Really Logooli, also when the author repeats the code as a tag.
+        assert_eq!(
+            case(json!({ "id": "a/logooli", "tags": ["rag"],
+                         "cardData": { "language": "rag", "tags": ["rag"] } })),
+            (json!(["rag"]), Json::Null)
+        );
+        // No card language: codes Hugging Face inferred still count.
+        assert_eq!(
+            case(json!({ "id": "Helsinki-NLP/opus-mt-en-lg", "tags": ["en", "lg"] })),
+            (json!(["eng", "lug"]), Json::Null)
+        );
+        // Datasets use explicit tags.
+        let ds = normalise(
+            "dataset",
+            &json!({ "id": "a/d", "tags": ["language:lg", "rag"] }),
+        );
+        assert_eq!(ds["languages"], json!(["lug"]));
+        assert!(is_for(&ds, "lug") && !is_for(&ds, "rag"));
+    }
+
+    #[test]
+    fn waxal_codes_are_corrected_only_for_waxal() {
+        let langs = |id: &str, data: &str| {
+            normalise(
+                "model",
+                &json!({ "id": id, "tags": [format!("dataset:{data}")],
+                         "cardData": { "language": ["mas", "sog", "lg"] } }),
+            )["languages"]
+                .clone()
+        };
+        assert_eq!(
+            langs("a/b", "google/WaxalNLP"),
+            json!(["lug", "myx", "xog"])
+        );
+        assert_eq!(
+            langs("waxal-benchmarking/m", "x/y"),
+            json!(["lug", "myx", "xog"])
+        );
+        assert_eq!(langs("a/b", "Anv-ke/Maasai"), json!(["lug", "mas", "sog"]));
+        assert_eq!(query_tags("myx"), vec!["myx", "mas"]);
+    }
+
+    #[test]
+    fn wrong_task_tags_are_corrected_only_for_listed_models() {
+        let tasks = |kind: &str, id: &str, tasks: Json| {
+            let mut rec = json!({ "kind": kind, "id": id, "tasks": tasks });
+            fix_wrong_tasks(&mut rec);
+            fix_wrong_tasks(&mut rec);
+            rec["tasks"].clone()
+        };
+        let slid = "UBC-NLP/Simba-SLID-49";
+        assert_eq!(
+            tasks("model", slid, json!(["asr"])),
+            json!(["audio-classification"])
+        );
+        assert_eq!(tasks("dataset", slid, json!(["asr"])), json!(["asr"]));
+        assert_eq!(tasks("model", "a/b", json!(["asr"])), json!(["asr"]));
+    }
+
+    #[test]
     fn local_files_are_not_loaded_as_datasets() {
         let rec = normalise(
             "model",
@@ -681,7 +849,6 @@ mod tests {
                 "id": "a/m", "tags": ["dataset:datasets/train.jsonl", "dataset:google/fleurs", "license:mit"],
                 "cardData": { "language": ["lg"] }
             }),
-            None,
         );
         assert_eq!(rec["trained_on"], json!(["google/fleurs"]));
         assert_eq!(rec["unresolvable_refs"], json!(["datasets/train.jsonl"]));

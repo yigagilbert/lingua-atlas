@@ -20,7 +20,7 @@ use std::time::Duration;
 use anyhow::Result;
 use serde_json::{json, Value as Json};
 
-use crate::codes::to_iso3;
+use crate::codes::{fix_waxal_code, is_waxal_dataset, to_iso3};
 use crate::db::Store;
 use crate::huggingface::{api, get_json, is_repo_id, read_jsonl, write_jsonl};
 
@@ -434,6 +434,13 @@ pub fn load_records(store: &mut Store, records: &[Json]) -> Result<LoadReport> {
         let candidate_iso = rec["config"]
             .as_str()
             .and_then(config_language)
+            .map(|iso| {
+                if is_waxal_dataset(&dataset) {
+                    fix_waxal_code(&iso).to_string()
+                } else {
+                    iso
+                }
+            })
             .filter(|iso| isos.contains(iso));
         let training_split = is_training_split(rec["split"].as_str(), rec["config"].as_str());
         if candidate_iso.is_some() {

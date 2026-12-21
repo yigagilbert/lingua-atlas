@@ -13,14 +13,14 @@ code is Apache-2.0 (see [`LICENSE`](../LICENSE)).
 
 | Field | Value |
 |---|---|
-| Snapshot | v1.0.0 ([release](https://github.com/yigagilbert/lingua-atlas/releases/tag/v1.0.0)) |
+| Snapshot | v1.1.0 (the earlier [v1.0.0](https://github.com/yigagilbert/lingua-atlas/releases/tag/v1.0.0) stays available; its digest is `a94ae3d8f55b…`) |
 | Glottolog | v5.4, commit `84977fc` (10 November 2026) |
-| Hugging Face metadata | language queries completed 30 November 2026 (progress file); base models and training datasets resolved 2 December 2026 (fetch log) |
-| Model-card evaluation results | fetched 2 December 2026 |
+| Hugging Face metadata | language queries, base models and training datasets all fetched 16 December 2026 |
+| Model-card evaluation results | fetched 16 December 2026 |
 | LinguaMeta | commit `452a21a` (1 August 2025), extracted 2 December 2026 |
 | Dataset caveats | checked 3 December 2026 |
-| `atlas digest` | `a94ae3d8f55b2dbb4bd3f3487f4ed25240c9c9c5dae393b09d5616b027c35c67` |
-| SHA-256 of `data/atlas.rl` | `aac3d85777f18e150bbd8fa7ef500220b239b82d19ccd8b7399cdf55117afa18` |
+| `atlas digest` | `809f9ec17903ffd157d228ccc253d73804d997d45a9aeb64d836ffab1bdc40ab` |
+| SHA-256 of `data/atlas.rl` | `1636af44d61d2d792f9c633f34c6b38412dfd21fbae3703fcba63cad9384a0f9` |
 
 All published findings ([`docs/findings.md`](../docs/findings.md)) refer to this snapshot.
 A later rebuild from a fresh Hugging Face fetch may differ, because the Hub changes; a
@@ -85,10 +85,12 @@ unmatched, 0 conflicting; 5,610 of 5,773 country figures landed on a Glottolog e
 | Field | Value |
 |---|---|
 | File | `data/raw/hf.jsonl` (committed) |
-| Fetched | 30 November–2 December 2026 |
+| Fetched | 16 December 2026 |
 | Command | `atlas fetch-hf --countries UG,KE,TZ,RW,SS,CD --resolve-lineage` |
 | Scope | every Glottolog language with an ISO 639-3 code spoken in those six countries |
 | Limit | 5,000 results per language tag, models and datasets |
+| Language rule | the card's `language` field decides; stray tags that look like codes are ignored, and WAXAL's wrong codes for Masaaba and Soga are corrected ([rules](../docs/schema.md#language-tags)) |
+| Task rule | the publisher's task tag, kept as published in this file; one wrong tag is corrected when the store is built ([rule](../docs/schema.md#task-tags)) |
 | Fields | repo ID, tags, card language and licence, pipeline tag, downloads, likes, last modified |
 | Access | unauthenticated public API only; no token is used or supported, so the snapshot holds only public metadata and anyone can reproduce it |
 
@@ -97,16 +99,16 @@ unmatched, 0 conflicting; 5,610 of 5,773 country figures landed on a Glottolog e
 | Field | Value |
 |---|---|
 | File | `data/raw/evals.jsonl` (committed) |
-| Fetched | 2 December 2026 |
+| Fetched | 16 December 2026 |
 | Endpoint | `GET https://huggingface.co/api/models/{id}?expand=model-index`, one request per model; returns only `_id`, `id` and the card's `model-index` (the same block as `cardData["model-index"]`) |
 | Command | `atlas fetch-evals --task asr --max-langs 100` |
-| Scope | the 1,853 non-stub ASR models in the store whose card lists at most 100 languages |
-| Result | 1,853 fetched (9 needed a second run after HTTP 429), none no longer public; 470 models with at least one result; 1,129 result lines (one per reported metric); 14 malformed entries skipped (6 non-numeric values, 5 results with no dataset, 3 `model-index` blocks that weren't lists) |
+| Scope | the 1,938 non-stub models tagged as ASR whose card lists at most 100 languages. One, `UBC-NLP/Simba-SLID-49`, was later found not to be ASR, which leaves 1,937; it reported no results |
+| Result | 1,938 fetched (26 needed a second run after HTTP 429), none no longer public; 473 models with at least one result; 1,138 result lines (one per reported metric); 14 malformed entries skipped (6 non-numeric values, 5 results with no dataset, 3 `model-index` blocks that weren't lists) |
 | Access | unauthenticated public API only |
 
 Every result is self-reported by the model's author; Hugging Face's `verified` flag is false
-on all 1,129. The build matches 103 datasets already in the store (57 of them stubs) and
-adds 23 stubs for datasets referenced only by results. Scale handling and the language
+on all 1,138. The build matches 105 datasets already in the store and
+adds 28 stubs for datasets referenced only by results. Scale handling and the language
 mapping are described in [`docs/schema.md`](../docs/schema.md).
 
 ## Curated dataset caveats
@@ -150,9 +152,9 @@ relationship instead. For the committed store:
 
 | Field | Value |
 |---|---|
-| `atlas digest` | `a94ae3d8f55b2dbb4bd3f3487f4ed25240c9c9c5dae393b09d5616b027c35c67` |
-| Nodes | 39,267 |
-| Relationships | 714,856 |
+| `atlas digest` | `809f9ec17903ffd157d228ccc253d73804d997d45a9aeb64d836ffab1bdc40ab` |
+| Nodes | 34,059 |
+| Relationships | 711,868 |
 
 A rebuild with `--hf data/raw/hf.jsonl --speakers data/raw/linguameta.tsv --evals
 data/raw/evals.jsonl --caveats data/curation/dataset_caveats.tsv` from Glottolog v5.4 must

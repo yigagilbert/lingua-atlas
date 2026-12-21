@@ -39,8 +39,26 @@ pub fn to_iso3(tag: &str) -> Option<String> {
     Some(individual(lang.to_639_3()))
 }
 
-/// Tags to query on HF for one language: the 639-1 code if any, the 639-3 code, and any
-/// macrolanguage code that maps to it.
+/// Codes the WAXAL corpus uses for the wrong language, and the right ISO 639-3 code. WAXAL has
+/// Masaaba and Lusoga, not Maasai and Sogdian; its card says so for `sog`
+/// (huggingface.co/datasets/google/WaxalNLP), and models trained on it copy both codes.
+pub const WAXAL_CODES: &[(&str, &str)] = &[("mas", "myx"), ("sog", "xog")];
+
+/// Whether a dataset is the WAXAL corpus or its authors' benchmark copy.
+pub fn is_waxal_dataset(id: &str) -> bool {
+    matches!(id, "google/WaxalNLP" | "waxal-benchmarking/waxal")
+}
+
+/// The language a WAXAL-derived repo or result means by `iso3`.
+pub fn fix_waxal_code(iso3: &str) -> &str {
+    WAXAL_CODES
+        .iter()
+        .find(|(wrong, _)| *wrong == iso3)
+        .map_or(iso3, |(_, right)| right)
+}
+
+/// Tags to query on HF for one language: the 639-1 code if any, the 639-3 code, any
+/// macrolanguage code that maps to it, and any wrong code WAXAL-derived repos use for it.
 pub fn query_tags(iso3: &str) -> Vec<String> {
     let mut tags = Vec::new();
     if let Some(short) = Language::from_639_3(iso3).and_then(|l| l.to_639_1()) {
@@ -53,6 +71,11 @@ pub fn query_tags(iso3: &str) -> Vec<String> {
                 tags.push(short.to_string());
             }
             tags.push(macro_code.to_string());
+        }
+    }
+    for (wrong, right) in WAXAL_CODES {
+        if *right == iso3 {
+            tags.push(wrong.to_string());
         }
     }
     let mut seen = std::collections::HashSet::new();
