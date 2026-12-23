@@ -11,10 +11,16 @@ retrieval-augmented generation, and 2,239 of v1.0.0's 16,809 models were wrongly
 targeted model, `UBC-NLP/Simba-SLID-49`, is tagged as speech recognition but identifies which
 language is spoken. The rules are in [`docs/schema.md`](schema.md#language-tags).
 
+**Corrected 23 December 2026, same snapshot.** `Sunbird/salt` was counted as speech data for
+Tooro, but its card lists Tooro as text only. Data-ready pairs that don't rely on one
+questionable upload fall from 15 to 14 (Uganda 5 to 4). The store isn't rebuilt, so `atlas ready`
+and `atlas summary` still print the old figures (section 8). No coverage figure changes.
+
 Snapshot: Hugging Face Hub metadata fetched 16 December 2026 (`data/raw/hf.jsonl`),
 Glottolog v5.4, LinguaMeta speaker figures at commit `452a21a` (`data/SOURCES.md`).
 Task: automatic speech recognition (`--task asr`).
-Every number below comes from the committed store and the command shown with it.
+Every number below comes from the committed store and the command shown with it, except
+section 8's corrected counts.
 
 ## Summary
 
@@ -45,13 +51,14 @@ Every number below comes from the committed store and the command shown with it.
    bounds for specific groups. Speaker figures are missing for 53% of Uganda's languages,
    41% of Kenya's and 33% of Tanzania's, and for Swahili everywhere, so no share of
    speakers covered is given.
-7. **15 country-language pairs are data-ready without relying on one questionable
-   upload** (5 in Uganda, 5 in Kenya, 5 in Tanzania): no commercially clear targeted model,
+7. **14 country-language pairs are data-ready without relying on one questionable
+   upload** (4 in Uganda, 5 in Kenya, 5 in Tanzania): no commercially clear targeted model,
    but at least one commercially licensed targeted ASR dataset. They include Sukuma (5.1
    million in Tanzania), Gusii (2.6 million in Kenya), and Lugbara and Teso (1.7 million
-   each in Uganda). Counting everything, 24 pairs qualify (13, 6, 5). The other 9 rest
+   each in Uganda). Counting everything, 24 pairs qualify (13, 6, 5). The other 10 rest
    only on a Hugging Face re-upload of Mozilla Common Voice data labelled CC0-1.0, whose
-   original terms forbid re-hosting; they are unverified.
+   original terms forbid re-hosting; they are unverified. Of the 14, five (Bukusu, Logooli and
+   Marachi) have only audio whose published columns include no transcripts (section 8).
 
 8. **Few covered languages have a usable self-reported error rate.** 4 of Uganda's 8
    `COVERED` languages, 4 of Kenya's 10 and 5 of Tanzania's 7 have at least one
@@ -437,7 +444,7 @@ the count of targeted datasets with a non-commercial or unknown licence):
 | Uganda | Chiga | INCOMPLETE | 2,300,000 | Peacockery/…-asr-shared-task | 2 |
 | Uganda | Lugbara | INCOMPLETE | 1,700,000 | Sunbird/salt | 2 |
 | Uganda | Teso | INCOMPLETE | 1,700,000 | Sunbird/salt | 2 |
-| Uganda | Tooro | INCOMPLETE | 820,000 | Sunbird/salt, Peacockery/…-asr-shared-task | 2 |
+| Uganda | Tooro | INCOMPLETE | 820,000 | Peacockery/…-asr-shared-task (`atlas ready` also lists Sunbird/salt †) | 2 |
 | Uganda | Konzo | INCOMPLETE | 610,000 | Peacockery/…-asr-shared-task | 2 |
 | Uganda | Ruuli | INCOMPLETE | 160,000 | Peacockery/…-asr-shared-task | 2 |
 | Uganda | Bukusu | NON_COMMERCIAL_ONLY | — | Kencorpus/KenCorpus_audio, AndyOnyango/KenCorpus_audio, Peacockery/…-asr-shared-task | 0 |
@@ -461,26 +468,38 @@ the count of targeted datasets with a non-commercial or unknown licence):
 `Peacockery/…-asr-shared-task` is `Peacockery/mozilla-common-voice-spontaneous-speech-asr-shared-task`.
 "—" means LinguaMeta has no figure for that country.
 
+† **Correction.** The atlas links a dataset to every language and every task on its card, so a
+dataset for several tasks is credited with each task in each language. The
+[`Sunbird/salt` card](https://huggingface.co/datasets/Sunbird/salt) lists speech recognition,
+speech synthesis and translation, but its language table gives Tooro (`ttj`) and Soga (`xog`)
+translated text only, and none of its 15 configs holds speech for either. Swahili has studio speech but no
+multi-speaker speech. Only Tooro's result changes here: Soga and Swahili are `COVERED`. Lugbara and
+Teso have both kinds of speech. (Public card and API; checked 23 December 2026.) The committed
+store still holds the Tooro link, so the commands in this section count it; the text and tables
+leave it out.
+
 `atlas summary --thresholds 100`: `ready` 13 (Uganda), 6 (Kenya), 5 (Tanzania), with
 `ready_speakers` of 10,390,000, 4,780,000 and 5,250,000 over the languages that have a
-figure. At threshold 10 the counts fall to 5, 5 and 4; at 200 they are 14, 6 and 9.
+figure. At threshold 10 the counts fall to 5, 5 and 4 (4, 5 and 4 without the Tooro link, since
+the Peacockery set lists 26 languages); at 200 they are 14, 6 and 9.
 
 **With and without the Peacockery upload** (threshold 100). Some languages' only commercial
 targeted dataset is `Peacockery/mozilla-common-voice-spontaneous-speech-asr-shared-task`:
 
 | Country | Data-ready | Only via Peacockery | Not dependent on it | Speakers (not dependent, where a figure exists) |
 |---|---|---|---|---|
-| Uganda | 13 | 8: Kenyi, Chiga, Konzo, Ruuli, Amba, Kuku, Lendu, Nubi | 5: Lugbara, Teso, Tooro, Bukusu, Rundi | 4,220,000 |
+| Uganda | 13 | 9: Kenyi, Chiga, Tooro, Konzo, Ruuli, Amba, Kuku, Lendu, Nubi | 4: Lugbara, Teso, Bukusu, Rundi | 3,400,000 |
 | Kenya | 6 | 1: Nubi | 5: Gusii, Bukusu, Logooli, Marachi, Teso | 4,780,000 |
 | Tanzania | 5 | 0 | 5: Sukuma, Matengo, Logooli, Gusii, Rundi | 5,250,000 |
-| **All** | **24** | **9** | **15** | |
+| **All** | **24** | **10** | **14** | |
 
 ```bash
 for c in UG KE TZ; do ./target/release/atlas --json ready --country $c --task asr | python3 -c "import json,sys; P='Peacockery/mozilla-common-voice-spontaneous-speech-asr-shared-task'; r=json.load(sys.stdin); rest=[x for x in r if x['example_datasets']!=[P]]; print('$c', len(r), len(r)-len(rest), [x['language'] for x in rest], sum(x['speakers_in_country'] or 0 for x in rest))"; done
 ```
 
 (Every data-ready row lists at most three commercial datasets, so `example_datasets`,
-capped at five, is the full list.)
+capped at five, is the full list. For Uganda the command prints 8 and 5, with Tooro and 4,220,000
+speakers, because of the link corrected above.)
 
 **What the original's terms say.** The Peacockery card declares CC0-1.0 and says the
 archives were "uploaded unchanged" from Mozilla Data Collective (MDC), which it says
@@ -494,12 +513,13 @@ forbid mirroring datasets elsewhere, and its
 says Common Voice is available only through MDC. So the re-upload's bare CC0 label doesn't
 carry the original's conditions. MDC's terms prohibit re-hosting, and this copy is
 hosted on Hugging Face. Treat the
-nine pairs that depend on it as unverified. The data may still be usable by downloading it
+ten pairs that depend on it as unverified. The data may still be usable by downloading it
 from MDC under MDC's terms; the atlas sees only Hugging Face, so it can't count that route.
 (Public pages only; checked 2 December 2026; not legal advice.) This caveat is now recorded
 in the graph (`Dataset.caveat = 'rehosted_restricted'`, from
 `data/curation/dataset_caveats.tsv`), and `ready_verified` in `atlas summary`, which leaves
-out caveated datasets, reproduces the 15 (5, 5 and 5).
+out caveated datasets, gives 15 (5, 5 and 5), one more than the 14 here: the caveat applies to a
+whole dataset, so it can't yet record that only Tooro's speech is missing from `Sunbird/salt`.
 
 The datasets' licences (`atlas query` over `LICENSED_AS`): CC0-1.0 (the Peacockery set and ALBA),
 CC-BY-4.0 (KenCorpus, Gusii, Afrivoice, Sukuma corpus, Sukuma-Voices), Apache-2.0
@@ -511,18 +531,26 @@ Readings:
 - **Sukuma is the clearest case.** Tanzania's largest language without a commercially
   usable model has three dedicated, permissively licensed speech datasets and only
   non-commercial targeted models.
-- **Three of Uganda's eight `INCOMPLETE` languages are data-ready without the Peacockery
-  upload** (Lugbara, Teso, Tooro); all eight are with it. For those three, fixing
+- **Two of Uganda's eight `INCOMPLETE` languages are data-ready without the Peacockery
+  upload** (Lugbara, Teso); all eight are with it. For those two, fixing
   the Sunbird metadata (section 4) and training on the listed data are two independent
   routes.
 - **One upload carries most of Uganda's list.** The Peacockery set (26 languages) is the
-  only commercial dataset for 8 of the 13 Ugandan languages, including the two largest by
+  only commercial dataset with speech for 9 of the 13 Ugandan languages, including the two largest by
   figure, Kenyi (flagged in section 7) and Chiga. See above for why it doesn't count as
   verified.
 - **Not every "dataset" is training data.** The
   [`waxal-benchmarking/waxalnet-asr-results`](https://huggingface.co/datasets/waxal-benchmarking/waxalnet-asr-results)
   card describes per-utterance transcripts and analysis outputs behind a paper's scores and
   says no audio is included. It is recorded as a caveat; no language above depends on it.
+- **Audio isn't always transcribed.** `Kencorpus/KenCorpus_audio` and its copy
+  `AndyOnyango/KenCorpus_audio` publish audio with a language, genre, source, title, ID and
+  duration, but no transcript column. Bukusu (Uganda, Kenya), Logooli (Kenya, Tanzania) and Marachi
+  (Kenya) have no other uncaveated dataset, so these 5 of the 14 pairs need transcripts from
+  elsewhere before supervised training. ALBA's card also says it has none, but Rundi has transcribed
+  speech in Afrivoice_V2. Gusii's dataset is access-gated and its card doesn't mention
+  transcripts, so its two pairs are unconfirmed. The other 7 have a transcribed dataset.
+  (Public cards and dataset viewer; checked 23 December 2026.)
 - **Share-alike still applies.** Two of the datasets are CC-BY-SA-4.0. That allows
   commercial use but can impose terms on derived works; how they apply to trained models is
   unsettled.
@@ -638,6 +666,10 @@ Caveats, plainly:
 - **Unmapped codes.** Umbrella codes such as Luhya (`luy`), Kalenjin (`kln`) and Oromo
   (`orm`) don't resolve to a single Glottolog language, and dialect-level languoids (e.g.
   Thur, listed under Labwor) aren't treated as languages. Both cause undercounting.
+- **Dataset tasks aren't checked per language.** A dataset that lists several tasks and languages
+  is credited with every pairing. The commercial datasets behind section 8's list were checked by
+  hand against their public cards; one wrong link was found (Tooro in `Sunbird/salt`). The "other"
+  datasets and those behind `DATA_ONLY` weren't.
 - **Dataset licences are taken as declared.** A re-upload's licence may not carry the
   original's terms (section 8). Only the Peacockery upload was traced to its source.
 - **Speaker figures are approximate and partial.** See section 7: rounded, mixed sources,

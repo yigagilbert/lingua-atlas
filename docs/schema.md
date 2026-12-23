@@ -107,6 +107,10 @@ Rejected tags are kept in `data/raw/hf.jsonl` as `ignored_language_tags`.
 
 ### Task tags
 
+`COVERS` and `FOR_TASK` are separate edges, so an artifact is credited with every task in every
+language on its card. No edge says which task applies to which language. `Sunbird/salt`, for example,
+is linked to `asr` and to Tooro but has only Tooro text.
+
 `FOR_TASK` follows the task the publisher chose, with one exception, made by hand in
 `TASK_CORRECTIONS` ([`src/huggingface.rs`](../src/huggingface.rs)). `UBC-NLP/Simba-SLID-49` is tagged as speech
 recognition, but its card gives its task as spoken language identification, and its config is a
