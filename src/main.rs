@@ -53,6 +53,11 @@ enum Command {
         /// Fails if a row names a dataset that isn't in the store
         #[arg(long)]
         caveats: Option<String>,
+        /// Curated caveats on one language of a dataset, e.g.
+        /// data/curation/dataset_language_caveats.tsv (needs --hf). Fails if the store doesn't
+        /// link a row's dataset to its language and tasks
+        #[arg(long)]
+        language_caveats: Option<String>,
         /// Also load dialect-level languoids (as Languoid nodes, not Language)
         #[arg(long)]
         dialects: bool,
@@ -192,6 +197,7 @@ fn main() -> Result<()> {
             speakers,
             evals,
             caveats,
+            language_caveats,
             dialects,
         } => {
             let started = Instant::now();
@@ -201,7 +207,10 @@ fn main() -> Result<()> {
                 hf.as_deref(),
                 speakers.as_deref(),
                 evals.as_deref(),
-                caveats.as_deref(),
+                atlas::caveats::Files {
+                    datasets: caveats.as_deref(),
+                    languages: language_caveats.as_deref(),
+                },
                 dialects,
             )?;
             println!("glottolog: {:?}", report.glottolog);
@@ -218,6 +227,12 @@ fn main() -> Result<()> {
             if let Some(c) = &report.caveats {
                 println!(
                     "dataset caveats: {} rows, {} matched a dataset in the store",
+                    c.rows, c.matched
+                );
+            }
+            if let Some(c) = &report.language_caveats {
+                println!(
+                    "language caveats: {} rows, {} matched a dataset-language link",
                     c.rows, c.matched
                 );
             }
