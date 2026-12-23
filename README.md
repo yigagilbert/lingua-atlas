@@ -404,8 +404,9 @@ content digest that is equal across rebuilds. See [`tests/fixtures/README.md`](t
 - **Data-ready rests on dataset metadata.** A dataset's licence, task and language tags are
   self-reported, some "datasets" are benchmark-result repositories, and re-uploads may not
   carry the original's terms: one CC0-labelled re-upload of Mozilla Common Voice data, whose
-  source forbids re-hosting, is the only support for 9 of the 24 data-ready pairs in the
-  findings. Share-alike licences still bind.
+  source forbids re-hosting, is the only support for 10 of the 24 data-ready pairs in the
+  findings. A dataset is credited with every task in every language on its card: `ready` lists
+  `Sunbird/salt` as speech data for Tooro, for which it has only text (`docs/findings.md`, section 8). Share-alike licences still bind.
 - **Coverage is limited to the countries fetched.** The committed snapshot covers Uganda,
   Kenya, Tanzania, Rwanda, South Sudan and the DR Congo.
 

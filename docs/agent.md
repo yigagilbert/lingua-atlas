@@ -59,6 +59,11 @@ Rules:
   `verified_commercial_datasets`, which leaves caveated datasets out; `atlas summary`
   reports `ready_verified`, the ready languages with at least one.
 
+**One known error isn't in the store.** `Sunbird/salt` has only text for Tooro (`ttj`) and Soga
+(`xog`), but the store links it to both for `asr` and `tts`. Don't cite it as speech data for either.
+Caveats apply to whole datasets, and SALT does have speech for its other languages, so `caveat`
+is null (card checked 23 December 2026).
+
 To list them: `MATCH (d:Dataset) WHERE d.caveat IS NOT NULL RETURN d.id, d.caveat,
 d.caveat_note, d.caveat_source`.
 
@@ -435,6 +440,8 @@ and `verified_commercial_datasets` counts the commercial datasets with none (see
 which languages are returned. For UG, 8 of the 13 rows have `verified_commercial_datasets = 0`
 because their only commercial dataset is the Peacockery upload; state that caveat when
 recommending them. Across UG, KE and TZ, `ready_verified` in `atlas summary` is 5, 5 and 5.
+Tooro's `verified_commercial_datasets = 1` is wrong: it counts `Sunbird/salt`, which has no Tooro
+speech. The corrected figures are 9 of 13 rows, and 4, 5 and 5.
 
 ## 9. Self-reported WER/CER for one language
 
