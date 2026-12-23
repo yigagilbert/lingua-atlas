@@ -1,0 +1,3 @@
+dataset_id	language_iso	tasks	caveat	note	source_url	checked
+Sunbird/salt	ttj	asr,tts	text_only	The card's language table gives Tooro (Rutooro) translated text only, with no multi-speaker or studio speech, and no config holds speech in it.	https://huggingface.co/datasets/Sunbird/salt	2026-12-23
+Sunbird/salt	xog	asr,tts	text_only	The card's language table gives Soga (Lusoga) translated text only, with no multi-speaker or studio speech, and no config holds speech in it.	https://huggingface.co/datasets/Sunbird/salt	2026-12-23

@@ -518,8 +518,9 @@ from MDC under MDC's terms; the atlas sees only Hugging Face, so it can't count 
 (Public pages only; checked 2 December 2026; not legal advice.) This caveat is now recorded
 in the graph (`Dataset.caveat = 'rehosted_restricted'`, from
 `data/curation/dataset_caveats.tsv`), and `ready_verified` in `atlas summary`, which leaves
-out caveated datasets, gives 15 (5, 5 and 5), one more than the 14 here: the caveat applies to a
-whole dataset, so it can't yet record that only Tooro's speech is missing from `Sunbird/salt`.
+out caveated datasets, gives 15 (5, 5 and 5), one more than the 14 here, because the store predates
+the Tooro correction. A store built with `--language-caveats
+data/curation/dataset_language_caveats.tsv` gives the 14 (4, 5 and 5).
 
 The datasets' licences (`atlas query` over `LICENSED_AS`): CC0-1.0 (the Peacockery set and ALBA),
 CC-BY-4.0 (KenCorpus, Gusii, Afrivoice, Sukuma corpus, Sukuma-Voices), Apache-2.0

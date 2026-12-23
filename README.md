@@ -214,7 +214,7 @@ nearest relative that has one (tree distance through the nearest common ancestor
 | `query <cypher>` | none; the store is opened read-only |
 | `stats` | none |
 | `digest` | none; SHA-256 of the store's content (see below) |
-| `build` | `--glottolog` (required), `--hf`, `--speakers`, `--evals` (needs `--hf`), `--caveats` (needs `--hf`), `--dialects` |
+| `build` | `--glottolog` (required), `--hf`, `--speakers`, `--evals` (needs `--hf`), `--caveats` (needs `--hf`), `--language-caveats` (needs `--hf`), `--dialects` |
 | `extract-linguameta` | `--from` (required: `url-nlp/linguameta/data`), `--out` (`data/raw/linguameta.tsv`) |
 | `fetch-hf` | `--countries` (required), `--out` (`data/raw/hf.jsonl`), `--limit` (5000 per tag), `--fresh`, `--resolve-lineage` |
 | `fetch-evals` | `--task` (`asr`), `--out` (`data/raw/evals.jsonl`), `--fresh`; the global `--max-langs` picks the models |
@@ -234,7 +234,10 @@ git clone --depth 1 --branch v5.4 https://github.com/glottolog/glottolog-cldf ..
   --caveats data/curation/dataset_caveats.tsv
 ```
 
-That reproduces the content of `data/atlas.rl` offline from the pinned Glottolog release, the committed
+Adding `--language-caveats data/curation/dataset_language_caveats.tsv` applies corrections made after
+v1.1.0 (see [`data/SOURCES.md`](data/SOURCES.md)), so the digest will differ.
+
+Without it, that reproduces the content of `data/atlas.rl` offline from the pinned Glottolog release, the committed
 Hugging Face and LinguaMeta snapshots and the curated dataset caveats. The build prints how many LinguaMeta entries matched
 by glottocode, by ISO code, didn't match or conflicted, and how many country figures had no
 Glottolog `SPOKEN_IN` edge. To regenerate `data/raw/linguameta.tsv` from LinguaMeta itself
@@ -347,7 +350,7 @@ fallback, no new `SPOKEN_IN` edges), speaker sums that skip missing figures, dat
 gaps, description levels and model-card evaluation results (scale, language attribution
 by config or by a single shared dataset language, ambiguous multi-language results, training splits, malformed entries, dataset stubs, BLOCKED models not
 counted), curated dataset caveats (applied to the right datasets, excluded from
-`ready_verified`, a stale row failing the build), the highest-leverage fix grouping, and a
+`ready_verified`, a stale row failing the build; caveats on one language apply only to it and the named tasks), the highest-leverage fix grouping, and a
 content digest that is equal across rebuilds. See [`tests/fixtures/README.md`](tests/fixtures/README.md).
 
 ## Project layout
@@ -361,7 +364,7 @@ content digest that is equal across rebuilds. See [`tests/fixtures/README.md`](t
 | `src/huggingface.rs` | Fetches and normalises Hugging Face metadata, loads it |
 | `src/digest.rs` | Content digest of the store, independent of the file layout |
 | `src/evals.rs` | Fetches model-card evaluation results (`model-index`), normalises and loads them |
-| `src/caveats.rs` | Reads the curated dataset caveats and sets them on datasets |
+| `src/caveats.rs` | Reads the curated caveats and sets them on datasets, or on a dataset's link to one language |
 | `src/codes.rs` | Maps HF language tags (ISO 639-1/639-3) to Glottolog |
 | `src/licenses.rs` | Classifies licences: commercial use, derivatives, family |
 | `src/queries.rs` | The query pack and the base-chain verdict pass |

@@ -132,6 +132,13 @@ shows it and the date it was checked:
   a benchmark paper; its [card](https://huggingface.co/datasets/waxal-benchmarking/waxalnet-asr-results)
   says no audio is included.
 
+**Caveats on one language of a dataset** are in `data/curation/dataset_language_caveats.tsv`
+(2 rows, checked 23 December 2026), loaded with `--language-caveats`. The
+[`Sunbird/salt` card](https://huggingface.co/datasets/Sunbird/salt) gives Tooro (`ttj`) and Soga
+(`xog`) translated text only (`text_only`, for `asr` and `tts`). **This file isn't part of v1.1.0**:
+the committed store, checksums and digest were made without it. A build that adds it has a different
+digest, and Uganda's `ready_verified` is 4 instead of 5.
+
 Public pages only; not legal advice. A caveat changes no licence or status; it adds the
 `caveat*` properties and the columns described in [`docs/schema.md`](../docs/schema.md).
 

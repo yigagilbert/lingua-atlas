@@ -61,8 +61,10 @@ Rules:
 
 **One known error isn't in the store.** `Sunbird/salt` has only text for Tooro (`ttj`) and Soga
 (`xog`), but the store links it to both for `asr` and `tts`. Don't cite it as speech data for either.
-Caveats apply to whole datasets, and SALT does have speech for its other languages, so `caveat`
-is null (card checked 23 December 2026).
+The correction is curated in `data/curation/dataset_language_caveats.tsv`, but the v1.1.0 store was
+built before it, so nothing in the store shows it (card checked 23 December 2026). In a store
+built with that file, the `COVERS` edge has `caveat = 'text_only'` and `caveat_tasks`, and recipe 8
+applies them.
 
 To list them: `MATCH (d:Dataset) WHERE d.caveat IS NOT NULL RETURN d.id, d.caveat,
 d.caveat_note, d.caveat_source`.
@@ -390,17 +392,19 @@ WHERE NOT ($speech AND l.family = 'sign1238')
     MATCH (l)<-[:COVERS]-(m:Model)-[:FOR_TASK]->(:Task {name: $task})
     WHERE m.language_count <= $max_langs AND m.base_verdict = 'CLEAR'
   }
-MATCH (l)<-[:COVERS]-(d:Dataset)-[:FOR_TASK]->(:Task {name: $task})
+MATCH (l)<-[cov:COVERS]-(d:Dataset)-[:FOR_TASK]->(:Task {name: $task})
 WHERE d.language_count <= $max_langs
 OPTIONAL MATCH (d)-[:LICENSED_AS]->(lic:License)
-WITH l, sp, d, coalesce(lic.commercial = true, false) AS commercial
+WITH l, sp, d, coalesce(lic.commercial = true, false) AS commercial,
+     coalesce(d.caveat, CASE WHEN $task IN coalesce(cov.caveat_tasks, []) THEN cov.caveat END)
+       AS caveat
 ORDER BY d.downloads DESC, d.id
 WITH l, sp.speakers AS speakers_in_country,
      collect(DISTINCT CASE WHEN commercial THEN d.id END) AS commercial_ids,
      count(DISTINCT CASE WHEN NOT commercial THEN d.id END) AS other_datasets,
-     collect(DISTINCT CASE WHEN commercial AND d.caveat IS NOT NULL
-                           THEN d.id + ': ' + d.caveat END) AS dataset_caveats,
-     count(DISTINCT CASE WHEN commercial AND d.caveat IS NULL THEN d.id END)
+     collect(DISTINCT CASE WHEN commercial AND caveat IS NOT NULL
+                           THEN d.id + ': ' + caveat END) AS dataset_caveats,
+     count(DISTINCT CASE WHEN commercial AND caveat IS NULL THEN d.id END)
        AS verified_commercial_datasets
 WHERE size(commercial_ids) > 0
 OPTIONAL MATCH (m:Model)-[:COVERS]->(l)

@@ -143,7 +143,7 @@ fn build_store_with(name: &str, speakers: Option<&PathBuf>) -> (build::BuildRepo
         Some(jsonl.to_str().unwrap()),
         speakers.map(|p| p.to_str().unwrap()),
         None,
-        None,
+        Default::default(),
         false,
     )
     .unwrap();
@@ -463,7 +463,7 @@ fn rebuild_replaces_old_facts() {
         jsonl.to_str(),
         None,
         None,
-        None,
+        Default::default(),
         false,
     )
     .unwrap();
@@ -482,7 +482,7 @@ fn rebuild_replaces_old_facts() {
         jsonl.to_str(),
         None,
         None,
-        None,
+        Default::default(),
         false,
     )
     .unwrap();
@@ -849,7 +849,7 @@ fn build_stores_with_evals(name: &str) -> (build::BuildReport, Store, Store, usi
             Some(jsonl.to_str().unwrap()),
             None,
             evals,
-            None,
+            Default::default(),
             false,
         )
         .unwrap();
@@ -1096,7 +1096,7 @@ fn evals_need_hf() {
         None,
         None,
         Some("nothing.jsonl"),
-        None,
+        Default::default(),
         false,
     );
     assert!(err.is_err());
@@ -1127,7 +1127,10 @@ fn dataset_caveats() {
             Some(jsonl.to_str().unwrap()),
             None,
             None,
-            Some(caveats.to_str().unwrap()),
+            atlas::caveats::Files {
+                datasets: Some(caveats.to_str().unwrap()),
+                languages: None,
+            },
             false,
         )
     };
@@ -1219,6 +1222,119 @@ fn dataset_caveats() {
 }
 
 #[test]
+fn language_caveats() {
+    let dir = temp_dir("language-caveats");
+    let jsonl = dir.join("hf.jsonl");
+    // One commercial corpus for two languages and two tasks; only Lango has no speech.
+    let mut recs = records();
+    let mut info = dataset(
+        "example-org/two-language-corpus",
+        "cc-by-4.0",
+        &["laj".to_string(), "nyn".to_string()],
+        "automatic-speech-recognition",
+    )["info"]
+        .clone();
+    info["tags"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("task_categories:translation"));
+    recs.push(huggingface::normalise("dataset", &info));
+    write_jsonl(&jsonl, &recs);
+    let store_path = dir.join("atlas.rl");
+    let tsv = |rows: &[(&str, &str, &str, &str)]| {
+        let path = dir.join("language_caveats.tsv");
+        let mut text = format!("{}\n", atlas::caveats::LANGUAGE_HEADER);
+        for (id, iso, tasks, code) in rows {
+            text.push_str(&format!(
+                "{id}\t{iso}\t{tasks}\t{code}\tA note.\thttps://example.org/s\t2026-12-23\n"
+            ));
+        }
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let build_with = |path: &PathBuf| {
+        build::build(
+            &store_path,
+            fixtures().join("glottolog_mini"),
+            Some(jsonl.to_str().unwrap()),
+            None,
+            None,
+            atlas::caveats::Files {
+                datasets: None,
+                languages: Some(path.to_str().unwrap()),
+            },
+            false,
+        )
+    };
+    let id = "example-org/two-language-corpus";
+    let ready = |store: &mut Store, task: &str| {
+        store
+            .rows(
+                queries::DATA_READY,
+                json!({ "country": "UG", "task": task, "max_langs": 100, "speech": true }),
+            )
+            .unwrap()
+    };
+
+    build_with(&tsv(&[])).unwrap();
+    let mut store = Store::open(&store_path, true).unwrap();
+    let before = ready(&mut store, "asr");
+    let plain_digest = atlas::digest::digest(&mut store).unwrap().sha256;
+    assert_eq!(
+        by(&before, "language", "Lango (Uganda)")["verified_commercial_datasets"],
+        1
+    );
+    drop(store);
+
+    let report = build_with(&tsv(&[(id, "laj", "asr, tts", "text_only")]));
+    assert!(report.is_err(), "the corpus has no tts link");
+    let report = build_with(&tsv(&[(id, "laj", "asr", "text_only")])).unwrap();
+    let c = report.language_caveats.unwrap();
+    assert_eq!((c.rows, c.matched), (1, 1));
+    let mut store = Store::open(&store_path, true).unwrap();
+    assert_ne!(
+        atlas::digest::digest(&mut store).unwrap().sha256,
+        plain_digest,
+        "the digest covers language caveats"
+    );
+    let after = ready(&mut store, "asr");
+    assert_eq!(
+        before.len(),
+        after.len(),
+        "a caveat never changes readiness"
+    );
+    // Lango's only commercial dataset is caveated for speech recognition...
+    let lango = by(&after, "language", "Lango (Uganda)");
+    assert_eq!(lango["commercial_datasets"], 1);
+    assert_eq!(lango["verified_commercial_datasets"], 0);
+    assert_eq!(
+        lango["dataset_caveats"],
+        json!([format!("{id}: text_only")])
+    );
+    // ...but not for translation, and the corpus's other language is untouched.
+    let mt = ready(&mut store, "mt");
+    let lango_mt = by(&mt, "language", "Lango (Uganda)");
+    assert!(lango_mt["verified_commercial_datasets"].as_i64().unwrap() > 0);
+    assert_eq!(
+        by(&before, "language", "Nyankole"),
+        by(&after, "language", "Nyankole")
+    );
+    drop(store);
+
+    // A language the dataset doesn't list fails the build; bad codes fail when reading.
+    let err = build_with(&tsv(&[(id, "ach", "asr", "text_only")])).unwrap_err();
+    assert!(format!("{err:#}").contains("(ach, asr)"));
+    assert!(
+        atlas::caveats::read_languages(tsv(&[(id, "laj", "asr", "not_training_data")])).is_err()
+    );
+    let twice = tsv(&[
+        (id, "laj", "asr", "text_only"),
+        (id, "laj", "mt", "text_only"),
+    ]);
+    assert!(atlas::caveats::read_languages(twice).is_err());
+}
+
+#[test]
 fn highest_leverage_fix() {
     let dir = temp_dir("leverage");
     let jsonl = dir.join("hf.jsonl");
@@ -1261,7 +1377,7 @@ fn highest_leverage_fix() {
         Some(jsonl.to_str().unwrap()),
         None,
         None,
-        None,
+        Default::default(),
         false,
     )
     .unwrap();

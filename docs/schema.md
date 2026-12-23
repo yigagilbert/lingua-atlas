@@ -72,6 +72,15 @@ every other dataset. Codes:
   the original's terms forbid re-hosting it).
 - `not_training_data`: the repository holds evaluation outputs, not training data.
 
+**Caveats on one language of a dataset.** `data/curation/dataset_language_caveats.tsv` (columns
+`dataset_id`, `language_iso`, `tasks`, `caveat`, `note`, `source_url`, `checked`) records what is
+wrong for one language only. `atlas build ... --language-caveats <tsv>` sets `caveat`,
+`caveat_tasks` (a list), `caveat_note`, `caveat_source` and `caveat_checked` on that dataset's
+`COVERS` edge, and fails if the store doesn't link the dataset to the language and to every task
+named. It counts as a caveat only for that language and those tasks. The only code is
+`text_only`: the dataset has text but no speech in that language. The committed v1.1.0 store was
+built before this file existed, so no edge in it has these properties.
+
 A caveat never changes a licence, a status or `commercial_datasets`. `atlas ready` adds two
 columns: `dataset_caveats` (the counted commercial datasets that carry a caveat, as
 `id: caveat`) and `verified_commercial_datasets` (the commercial datasets with none).
@@ -84,7 +93,7 @@ dataset.
 |---|---|
 | `(:Languoid)-[:CHILD_OF]->(:Languoid)` | parent in the Glottolog classification |
 | `(:Languoid)-[:SPOKEN_IN {speakers}]->(:Country)` | Glottolog country assignment; `speakers` from LinguaMeta when available |
-| `(:Model\|Dataset)-[:COVERS]->(:Language)` | language tags declared on Hugging Face |
+| `(:Model\|Dataset)-[:COVERS {caveat, caveat_tasks, caveat_note, caveat_source, caveat_checked}]->(:Language)` | language tags declared on Hugging Face; the caveat properties are curated, on a few dataset edges only |
 | `(:Model\|Dataset)-[:FOR_TASK]->(:Task)` | pipeline tag or task category |
 | `(:Model\|Dataset)-[:LICENSED_AS]->(:License)` | declared licence (exactly one per artifact) |
 | `(:Model)-[:DERIVED_FROM {how}]->(:Model)` | base model; `how` is `finetune`, `adapter`, `quantized`, `merge` or `base` |
@@ -109,7 +118,7 @@ Rejected tags are kept in `data/raw/hf.jsonl` as `ignored_language_tags`.
 
 `COVERS` and `FOR_TASK` are separate edges, so an artifact is credited with every task in every
 language on its card. No edge says which task applies to which language. `Sunbird/salt`, for example,
-is linked to `asr` and to Tooro but has only Tooro text.
+is linked to `asr` and to Tooro but has only Tooro text. Known cases are curated as language caveats (above).
 
 `FOR_TASK` follows the task the publisher chose, with one exception, made by hand in
 `TASK_CORRECTIONS` ([`src/huggingface.rs`](../src/huggingface.rs)). `UBC-NLP/Simba-SLID-49` is tagged as speech
