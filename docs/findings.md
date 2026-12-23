@@ -175,7 +175,7 @@ Uganda's covered languages are Swahili, Ganda, Kinyarwanda, Nyankole, Acoli, Sog
 and Adhola. Adhola rests on a single commercially clear model. Taita, spoken in Kenya
 and Tanzania, isn't covered: only broad models list it.
 
-Where languages drop out (`python3 paper/audit.py`, threshold 100):
+Where languages drop out (threshold 100):
 
 | Languages with at least one… | Uganda | Kenya | Tanzania |
 |---|---|---|---|
@@ -236,7 +236,7 @@ would include all of them.
 
 **Which languages that costs.** Counting a language as covered when a targeted model's own
 licence allows commercial use, then requiring the whole chain to be `CLEAR`, for the distinct
-languages of Uganda, Kenya and Tanzania (`python3 paper/audit.py`):
+languages of Uganda, Kenya and Tanzania:
 
 | Task | Own licence | Whole chain | Lost |
 |---|---|---|---|
