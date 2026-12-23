@@ -7,3 +7,4 @@ data/raw/*.progress
 data/*.building.rl
 REVIEW.md
 *_REPORT.md
+/paper/
