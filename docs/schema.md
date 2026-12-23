@@ -9,10 +9,10 @@ Give this file to an agent that queries the atlas over MCP.
 | `Languoid` | `glottocode` | `name` (Glottolog primary name), `level` (`family` / `language` / `dialect`), `iso` (ISO 639-3), `macroarea`, `lat`, `lon`, `endangerment`, `family` (top-level family glottocode; the node itself if top-level), `description_level`, `speakers_total`, `speakers_source` |
 | `Language` | | extra label on every `Languoid` with `level = 'language'` |
 | `Country` | `code` (ISO 3166 alpha-2) | `name` |
-| `Model` | `id` (Hugging Face repo id) | `url`, `downloads`, `likes`, `last_modified`, `stub`, `language_count`, `base_verdict`, `chain_issue`, `chain_issue_at` |
-| `Dataset` | `id` (Hugging Face repo id, or the name a model card gave) | `url`, `downloads`, `likes`, `last_modified`, `stub`, `language_count`, `source` (`'model-index'` on stubs created from evaluation results), `caveat`, `caveat_note`, `caveat_source`, `caveat_checked` (curated; see below) |
+| `Model` | `id` (Hugging Face repo id) | `url`, `downloads`, `likes`, `last_modified`, `stub`, `language_count`, `base_verdict`, `chain_issue`, `chain_issue_at`, `data_disclosure`, `data_flags`, `unresolvable_refs`, declared terms (see below) |
+| `Dataset` | `id` (Hugging Face repo id, or the name a model card gave) | `url`, `downloads`, `likes`, `last_modified`, `stub`, `language_count`, `source` (`'model-index'` on stubs created from evaluation results), `caveat`, `caveat_note`, `caveat_source`, `caveat_checked` (curated; see below), `source_datasets`, declared terms (see below) |
 | `Task` | `name` | e.g. `asr`, `tts`, `mt`, `speech-to-speech`, `language-modelling` |
-| `License` | `id` | `commercial` (true / false / null), `derivatives` (true / false / null), `family` (`permissive`, `copyleft`, `no-derivatives`, `restricted-use`, `non-commercial`, `unknown`) |
+| `License` | `id` | `commercial` (true / false / null), `derivatives` (true / false / null), `family` (`permissive`, `copyleft`, `no-derivatives`, `restricted-use`, `non-commercial`, `unknown`, `mixed`) |
 
 `level = 'family'` covers every grouping node in Glottolog, top-level families and subgroups
 alike.
@@ -36,10 +36,13 @@ alike.
 - **`chain_issue`** and **`chain_issue_at`** (models only): why the verdict isn't `CLEAR`,
   and the ID of the link where it happens (the model itself if the issue is its own
   licence). `chain_issue` is `non-commercial`, `no-derivatives`, `unavailable` (the base
-  model isn't publicly fetchable: deleted, renamed or private) or `unknown-licence`. A
+  model isn't publicly fetchable: deleted, renamed or private) or `unknown-licence` (none
+  stated, not recognised, or several that disagree). A
   blocking issue anywhere in the chain is reported before a nearer unverifiable one.
   Missing when the verdict is `CLEAR`.
 
+- **`data_disclosure`** and **`data_flags`** (fetched models only): what the cards say about
+  training data; see [Training-data licences](#training-data-licences).
 - **`description_level`** (Languoids): Glottolog's most extensive description (`med`), one
   of `long_grammar`, `grammar`, `grammar_sketch`, `phonology_or_text`, `wordlist_or_less`.
   Missing when Glottolog has no value.
@@ -58,6 +61,54 @@ don't; never substitute `speakers_total` for a missing country figure.
 
 All Hugging Face data is fetched without authentication: the store holds only public
 metadata.
+
+### Declared licence terms
+
+Copied from the card or the API as declared, on models and datasets alike:
+
+| Property | Meaning |
+|---|---|
+| `declared_licenses` | every licence ID on the card, in its order; `[]` when it states none |
+| `license_name`, `license_link`, `license_details` | custom terms, as written; the link may be a path inside the repo |
+| `gated` | `no`, `auto` or `manual`: whether access needs accepting terms or approval |
+| `revision` | commit the metadata was read from |
+| `source_datasets` (datasets) | what the card says the dataset was built from, e.g. `extended\|squad` |
+
+A card can list several licences without saying whether they are alternatives or cover
+different parts. The artifact still has one `LICENSED_AS` edge, to a `License` whose `id`
+lists them all, sorted (`cc-by-4.0 + cc-by-nc-4.0`). Its `commercial` and `derivatives` are
+set only when all of them agree on both; otherwise they are null, never the first one's.
+
+**Snapshot v1.1.0 has none of these properties**, and its licences are only the first one
+each card listed. They appear after the next `fetch-hf --fresh`.
+
+### Training-data licences
+
+Whether a dataset's licence binds the models trained on it is legally unsettled, so training
+data never affects `base_verdict` and there is no combined "final" licence. Two properties,
+computed at build time over the model's whole `DERIVED_FROM` chain, say what to check:
+
+- **`data_disclosure`**: `none_declared`, `some_links_declare` or `every_link_declares`,
+  by how many links of the chain name at least one training dataset. A link that wasn't
+  fetched, or names only local files or URLs (`unresolvable_refs`), doesn't count as
+  declaring; nor does a quantised copy that doesn't repeat its base's list. Even
+  `every_link_declares` doesn't mean the lists are complete.
+- **`data_flags`**: a list of reasons to look closer, possibly empty:
+
+| Flag | A declared dataset... |
+|---|---|
+| `non_commercial_data` | has a non-commercial licence, alone or among several |
+| `no_derivatives_data` | has a no-derivatives licence |
+| `share_alike_data` | has a share-alike or copyleft licence |
+| `custom_terms` | is `other` (terms only in the card or a file) or has a `restricted-use` licence |
+| `unknown_licence` | states no licence, or one the atlas doesn't recognise |
+| `dataset_unavailable` | isn't publicly fetchable, so its licence is unseen |
+| `undisclosed_data` | (about the chain) at least one link declares no training data |
+
+A flag is a prompt for review, not a finding of a breach, and an empty list means nothing was
+found in the declared data, not that the model is cleared. Both properties are missing on
+stubs, and in the committed v1.1.0 store, which predates them; `atlas lineage` computes them
+for any store and lists the dataset behind each flag.
 
 ### Curated dataset caveats
 
@@ -95,9 +146,9 @@ dataset.
 | `(:Languoid)-[:SPOKEN_IN {speakers}]->(:Country)` | Glottolog country assignment; `speakers` from LinguaMeta when available |
 | `(:Model\|Dataset)-[:COVERS {caveat, caveat_tasks, caveat_note, caveat_source, caveat_checked}]->(:Language)` | language tags declared on Hugging Face; the caveat properties are curated, on a few dataset edges only |
 | `(:Model\|Dataset)-[:FOR_TASK]->(:Task)` | pipeline tag or task category |
-| `(:Model\|Dataset)-[:LICENSED_AS]->(:License)` | declared licence (exactly one per artifact) |
+| `(:Model\|Dataset)-[:LICENSED_AS]->(:License)` | declared licence (exactly one edge per fetched artifact, also when the card lists several) |
 | `(:Model)-[:DERIVED_FROM {how}]->(:Model)` | base model; `how` is `finetune`, `adapter`, `quantized`, `merge` or `base` |
-| `(:Model)-[:TRAINED_ON]->(:Dataset)` | declared training data |
+| `(:Model)-[:TRAINED_ON]->(:Dataset)` | training data the card declares; may be incomplete |
 | `(:Model)-[:REPORTS {metric, value, value_fraction, scale, split, config, language_iso, training_split, shared_language_count, dataset_language_iso, raw_metric, metric_name, dataset_name, task_type, verified, source}]->(:Dataset)` | an evaluation result from the model card's `model-index` (one edge per reported metric); `source = 'model-card'` |
 
 ### Language tags
@@ -189,6 +240,8 @@ with `evaluated_clear > 0`.
 
 - Commercial use: use `m.base_verdict = 'CLEAR'`, not the model's own licence. To explain a
   non-CLEAR verdict, return `m.chain_issue` and `m.chain_issue_at`.
+- Training data: report `m.data_flags` and `m.data_disclosure` next to `base_verdict`, never
+  as part of it. Say "not disclosed", not "none", when nothing is declared.
 - Tree distance between two languages: `shortestPath((a)-[:CHILD_OF*..60]-(b))`, filtered
   first by `a.family = b.family`.
 - Sign languages are under family `sign1238`; leave them out of speech-task counts.

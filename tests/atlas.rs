@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use atlas::codes::{query_tags, to_iso3};
 use atlas::db::{Row, Store};
-use atlas::licenses::classify;
-use atlas::{build, evals, glottolog, huggingface, linguameta, queries};
+use atlas::licenses::{classify, classify_declared};
+use atlas::{build, evals, glottolog, huggingface, linguameta, queries, training_data};
 use serde_json::{json, Value as Json};
 
 fn fixtures() -> PathBuf {
@@ -210,6 +210,249 @@ fn license_classes() {
     assert_eq!(classify(Some("gpl-3.0")).family, "copyleft");
     assert_eq!(classify(Some("other")).commercial, None);
     assert_eq!(classify(None).family, "unknown");
+    // Official Hugging Face IDs that used to count as unknown.
+    for id in ["cdla-permissive-2.0", "etalab-2.0", "openmdw-1.1"] {
+        assert_eq!(classify(Some(id)).family, "permissive", "{id}");
+    }
+    assert_eq!(classify(Some("gpl")).family, "copyleft");
+    assert_eq!(classify(Some("c-uda")).family, "restricted-use");
+    for id in [
+        "fair-noncommercial-research-license",
+        "apple-amlr",
+        "h-research",
+    ] {
+        assert_eq!(classify(Some(id)).commercial, Some(false), "{id}");
+    }
+}
+
+#[test]
+fn several_declared_licences_count_only_where_they_agree() {
+    let facts = |ids: &[&str]| {
+        let ids: Vec<String> = ids.iter().map(|i| i.to_string()).collect();
+        let l = classify_declared(&ids);
+        (l.id, l.commercial, l.derivatives, l.family)
+    };
+    assert_eq!(
+        facts(&["mit"]),
+        ("mit".into(), Some(true), Some(true), "permissive")
+    );
+    assert_eq!(facts(&[]), ("unknown".into(), None, None, "unknown"));
+    // Order on the card doesn't matter, and a permissive one can't hide the other.
+    for ids in [["cc-by-4.0", "cc-by-nc-4.0"], ["cc-by-nc-4.0", "CC-BY-4.0"]] {
+        assert_eq!(
+            facts(&ids),
+            ("cc-by-4.0 + cc-by-nc-4.0".into(), None, None, "mixed")
+        );
+    }
+    assert_eq!(facts(&["cc0-1.0", "other"]).1, None);
+    // No-derivatives next to permissive needs a person too.
+    assert_eq!(facts(&["cc-by-4.0", "cc-by-nd-4.0"]).1, None);
+    assert_eq!(
+        facts(&["cc-by-sa-4.0", "cc-by-4.0"]),
+        (
+            "cc-by-4.0 + cc-by-sa-4.0".into(),
+            Some(true),
+            Some(true),
+            "mixed"
+        )
+    );
+    assert_eq!(
+        facts(&["cc-by-nc-4.0", "cc-by-nc-sa-4.0"]).1,
+        Some(false),
+        "all non-commercial"
+    );
+}
+
+/// Disclosure and flags of one model, checking that the stored properties and the ones
+/// `lineage` computes agree.
+fn data_review(store: &mut Store, id: &str) -> training_data::Review {
+    let links = store
+        .rows(queries::LINEAGE_DISCLOSURE, json!({ "id": id }))
+        .unwrap();
+    let data = store
+        .rows(queries::LINEAGE_DATA, json!({ "id": id }))
+        .unwrap();
+    let review = training_data::review(&links, data);
+    let stored = store
+        .rows(
+            "MATCH (m:Model {id: $id}) RETURN m.data_disclosure AS d, m.data_flags AS f",
+            json!({ "id": id }),
+        )
+        .unwrap();
+    if let Some(row) = stored.first() {
+        assert_eq!(row["d"], json!(review.disclosure), "disclosure of {id}");
+        if review.disclosure.is_some() {
+            assert_eq!(row["f"], json!(review.flags), "flags of {id}");
+        }
+    }
+    review
+}
+
+#[test]
+fn training_data_disclosure_and_flags() {
+    let data = |id: &str, licenses: Json| {
+        json!({ "kind": "dataset", "queried": null, "info": {
+            "id": id, "tags": [], "gated": "auto",
+            "cardData": { "language": ["lg"], "license": licenses }, "downloads": 1 }})
+    };
+    let mut recs: Vec<Json> = [
+        data("example-org/d-open", json!("cc-by-4.0")),
+        data("example-org/d-sa", json!("cc-by-nc-sa-4.0")),
+        data("example-org/d-two", json!(["cc-by-4.0", "cc-by-nc-4.0"])),
+        data("example-org/d-none", Json::Null),
+        model(
+            "example-org/t-open",
+            "mit",
+            &["lg"],
+            &["dataset:example-org/d-open"],
+        ),
+        model(
+            "example-org/t-direct",
+            "mit",
+            &["lg"],
+            &["dataset:example-org/d-sa", "dataset:example-org/d-open"],
+        ),
+        // Declares nothing itself; its base does.
+        model(
+            "example-org/t-inherits",
+            "mit",
+            &["lg"],
+            &["base_model:finetune:example-org/t-direct"],
+        ),
+        model("example-org/t-silent", "mit", &["lg"], &[]),
+        model(
+            "example-org/t-mixed",
+            "mit",
+            &["lg"],
+            &[
+                "dataset:example-org/d-two",
+                "dataset:example-org/d-none",
+                "dataset:example-org/d-gone",
+            ],
+        ),
+        model(
+            "example-org/t-local",
+            "mit",
+            &["lg"],
+            &["dataset:datasets/train.jsonl"],
+        ),
+        model(
+            "example-org/t-on-stub",
+            "mit",
+            &["lg"],
+            &[
+                "base_model:finetune:example-org/gone",
+                "dataset:example-org/d-open",
+            ],
+        ),
+    ]
+    .iter()
+    .map(|r| huggingface::normalise(r["kind"].as_str().unwrap(), &r["info"]))
+    .collect();
+    // A record from a snapshot that kept only the first licence.
+    let mut old = recs[2].clone();
+    old["id"] = json!("example-org/d-old");
+    old["license"] = json!({ "id": "cc-by-4.0" });
+    old.as_object_mut().unwrap().remove("declared_licenses");
+    recs.push(old);
+
+    let dir = temp_dir("training-data");
+    let jsonl = dir.join("hf.jsonl");
+    write_jsonl(&jsonl, &recs);
+    let path = dir.join("atlas.rl");
+    build::build(
+        &path,
+        fixtures().join("glottolog_mini"),
+        Some(jsonl.to_str().unwrap()),
+        None,
+        None,
+        Default::default(),
+        false,
+    )
+    .unwrap();
+    let mut store = Store::open(&path, true).unwrap();
+    let mut check = |id: &str, disclosure: Option<&str>, flags: &[&str]| {
+        let r = data_review(&mut store, &format!("example-org/{id}"));
+        assert_eq!(r.disclosure, disclosure, "{id}");
+        assert_eq!(r.flags, flags, "{id}");
+        r
+    };
+    check("t-open", Some("every_link_declares"), &[]);
+    let nc_sa = ["non_commercial_data", "share_alike_data"];
+    let direct = check("t-direct", Some("every_link_declares"), &nc_sa);
+    assert_eq!(
+        by(&direct.datasets, "artifact", "example-org/d-sa")["depth"],
+        1
+    );
+    let inherited = check(
+        "t-inherits",
+        Some("some_links_declare"),
+        &[
+            "non_commercial_data",
+            "share_alike_data",
+            "undisclosed_data",
+        ],
+    );
+    let row = by(&inherited.datasets, "artifact", "example-org/d-sa");
+    assert_eq!(row["depth"], 2);
+    assert_eq!(row["declared_by"], "example-org/t-direct");
+    assert_eq!(row["gated"], "auto");
+    assert_eq!(inherited.undisclosed_links, ["example-org/t-inherits"]);
+    check("t-silent", Some("none_declared"), &["undisclosed_data"]);
+    let mixed = check(
+        "t-mixed",
+        Some("every_link_declares"),
+        &[
+            "non_commercial_data",
+            "unknown_licence",
+            "dataset_unavailable",
+        ],
+    );
+    assert_eq!(
+        mixed.counts,
+        [
+            ("non_commercial_data", 1),
+            ("unknown_licence", 1),
+            ("dataset_unavailable", 1)
+        ]
+    );
+    // A local file isn't an identifiable dataset.
+    check("t-local", Some("none_declared"), &["undisclosed_data"]);
+    check(
+        "t-on-stub",
+        Some("some_links_declare"),
+        &["undisclosed_data"],
+    );
+    // Nothing is claimed about a model whose card was never seen, or that doesn't exist.
+    check("gone", None, &[]);
+    check("does-not-exist", None, &[]);
+
+    let rows = store
+        .rows(
+            "MATCH (d:Dataset)-[:LICENSED_AS]->(l:License)
+             WHERE d.id IN ['example-org/d-two', 'example-org/d-old']
+             RETURN d.id AS id, l.id AS license, l.commercial AS commercial,
+                    d.declared_licenses AS declared ORDER BY id",
+            Json::Null,
+        )
+        .unwrap();
+    assert_eq!(rows.len(), 2, "one LICENSED_AS edge each");
+    assert_eq!(rows[0]["license"], "cc-by-4.0");
+    assert_eq!(rows[0]["declared"], Json::Null, "not claimed for old data");
+    assert_eq!(rows[1]["license"], "cc-by-4.0 + cc-by-nc-4.0");
+    assert_eq!(rows[1]["commercial"], Json::Null);
+    assert_eq!(rows[1]["declared"], json!(["cc-by-4.0", "cc-by-nc-4.0"]));
+    // Training data never changes the base-chain verdict.
+    let verdicts = store
+        .rows(
+            "MATCH (m:Model) WHERE m.id IN ['example-org/t-direct', 'example-org/t-mixed',
+                                            'example-org/t-silent']
+             RETURN DISTINCT m.base_verdict AS v",
+            Json::Null,
+        )
+        .unwrap();
+    assert_eq!(verdicts.len(), 1);
+    assert_eq!(verdicts[0]["v"], "CLEAR");
 }
 
 #[test]
@@ -358,13 +601,8 @@ fn inherited_licence_decides_commercial_coverage() {
         verdict(&mut store, "example-org/asr-lug-on-nc-data"),
         "CLEAR"
     );
-    let data = store
-        .rows(
-            queries::LINEAGE_DATA,
-            json!({ "id": "example-org/asr-lug-on-nc-data" }),
-        )
-        .unwrap();
-    assert_eq!(queries::data_verdict(&data), "NON_COMMERCIAL_DATA");
+    let review = data_review(&mut store, "example-org/asr-lug-on-nc-data");
+    assert!(review.flags.contains(&"non_commercial_data"));
 }
 
 #[test]
@@ -473,6 +711,7 @@ fn rebuild_replaces_old_facts() {
     for r in recs.iter_mut() {
         if r["id"] == "example-org/whisper-small-lug" {
             r["license"] = classify(Some("cc-by-nc-4.0")).to_json();
+            r["declared_licenses"] = json!(["cc-by-nc-4.0"]);
         }
     }
     write_jsonl(&jsonl, &recs);

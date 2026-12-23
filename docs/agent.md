@@ -21,7 +21,9 @@ Rules:
 - Targeted means `language_count <= 100`; a missing count never qualifies. Dedicated is
   at most 10; regional is 11–100; broad is above 100. The property counts normalized,
   distinct ISO tags, not measured performance.
-- Training-data licences are advisory and separate from `base_verdict`.
+- Training-data licences are advisory and separate from `base_verdict`. Use recipe 11 to list
+  them, and report concerns as things to review, never as a final licence. No declared
+  dataset means "not disclosed", not "no restrictions".
 - Speaker figures: use `r.speakers` on the `SPOKEN_IN` edge for a country. It is null when
   LinguaMeta has no figure for that country; never substitute `l.speakers_total`. Figures
   are rounded by the source, come from mixed sources, may include second-language speakers
@@ -71,7 +73,7 @@ d.caveat_note, d.caveat_source`.
 
 ## Recipes
 
-The ten recipes below were run through MCP (Relate CLI v1.5.0) and checked against the
+The eleven recipes below were run through MCP (Relate CLI v1.5.0) and checked against the
 embedded CLI (Relate crate 1.4). Parameters are example JSON objects for `read_cypher`.
 `python3 scripts/mcp_smoke.py` extracts these exact fenced recipes and repeats the checks.
 For recipes 5, 6 and 7 there is no dedicated atlas subcommand, so comparison uses the
@@ -82,7 +84,8 @@ compared with `atlas ready`, and the script also checks the Peacockery caveat an
 `verified_commercial_datasets > 0`. Recipe 9 is compared with `atlas evals`, and the models whose
 rows count must equal `evaluated_clear` for that language in `atlas gaps`. Recipe 10 is
 compared with `atlas leverage`, and its first Ugandan row must be
-`huwenjie333/whisper-v3-ft-af51-0903` with 8 languages. Row comparisons ignore row order where ORDER BY keys tie; no
+`huwenjie333/whisper-v3-ft-af51-0903` with 8 languages. Recipe 11 is compared with
+`training_data` in `atlas lineage`, without the `flags` column the CLI adds. Row comparisons ignore row order where ORDER BY keys tie; no
 rows or column values are otherwise discarded. The script's exact-ISO check runs the same
 Cypher through MCP and `atlas query`; `find` is a different, substring lookup (`find laj`
 also returns Khalaj and Khalaj Turkic), which the script records as a note only.
@@ -207,7 +210,7 @@ ORDER BY depth, artifact
 CLI: `./target/release/atlas --json lineage Sunbird/asr-mms-salt` (compare `base_chain`).
 The root is depth 0; each ancestor appears once at its shortest depth. There is no depth
 cutoff or LIMIT that could silently remove a restriction. This example is BLOCKED.
-Training datasets are excluded here and appear separately as advisory data in the CLI.
+Training datasets are excluded here; recipe 11 lists them.
 The same recipe was also checked for `Yobenboben/QwQ-32B-Brh`: 37 unique
 base-chain rows through depth 9, exactly matching the CLI.
 
@@ -578,3 +581,42 @@ languages (Amba (Uganda), Chiga, Konzo, Lendu, Lugbara, Ruuli, Teso, Tooro), via
 chain is clean: if huwenjie333's base proved non-commercial, the gain would be
 NON_COMMERCIAL_ONLY, not COVERED. "Fixed" means made public with a licence allowing
 commercial use and derivatives; it is not a claim that anyone will do so.
+
+## 11. Training data a model and its bases declare, with licences
+
+<!-- recipe: training -->
+
+Parameters:
+
+```json
+{
+  "id": "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7"
+}
+```
+
+```cypher
+MATCH (m:Model {id: $id})
+MATCH p = (m)-[:DERIVED_FROM*0..]->(by:Model)-[:TRAINED_ON]->(d:Dataset)
+WITH d, by, min(length(p)) AS hops
+ORDER BY hops, by.id
+WITH d, min(hops) AS depth, collect(by.id)[0] AS declared_by
+OPTIONAL MATCH (d)-[:LICENSED_AS]->(lic:License)
+RETURN d.id AS artifact, 'training data' AS role, depth, declared_by,
+       coalesce(d.stub, false) AS stub,
+       lic.id AS license, lic.commercial AS commercial, lic.derivatives AS derivatives,
+       d.license_name AS license_name, d.license_link AS license_link, d.gated AS gated
+ORDER BY depth, artifact
+```
+
+CLI: `./target/release/atlas --json lineage MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`
+(compare `training_data`; the CLI adds `flags` per dataset, plus `data_disclosure` and
+`data_flags` for the model).
+`depth` 1 is the model's own data; more is inherited through the base model in `declared_by`.
+Verified result: seven datasets. `facebook/anli` is non-commercial (cc-by-nc-4.0) although the
+model is MIT and `CLEAR`; one states no licence; four aren't publicly fetchable (`stub`).
+Report that as "declares non-commercial training data: review", not as a blocked model.
+No rows means the cards name no training data: say "not disclosed".
+`license_name`, `license_link` and `gated` are null in snapshot v1.1.0, and each licence there
+is only the first one the dataset's card listed, so check the live card before relying on it.
+In stores built after v1.1.0, `m.data_flags` and `m.data_disclosure` hold the summary; the
+meaning of each flag is in [the schema](schema.md#training-data-licences).

@@ -152,9 +152,12 @@ Hugging Face namespace), so 17 experiment checkpoints from one researcher read a
 | `BLOCKED` | the model or any base model is non-commercial, or a base model forbids derivatives |
 | `INCOMPLETE` | a licence in the chain is unknown, or a base model couldn't be fetched |
 
-Training-data licences are shown by `lineage` as a separate, advisory verdict: whether a
-dataset's licence binds models trained on it is legally unsettled, so it doesn't change
-coverage.
+Training-data licences are kept separate, because whether a dataset's licence binds models
+trained on it is legally unsettled. They never change coverage. Instead `lineage` shows which
+models in the chain declare their data, and flags declared datasets to review: non-commercial,
+no-derivatives, share-alike, custom, unknown or unavailable. No flag means nothing was found in
+the declared data, not that the model is cleared
+([details](docs/schema.md#training-data-licences)).
 
 | Status (`gaps`) | Meaning |
 |---|---|
@@ -237,7 +240,7 @@ git clone --depth 1 --branch v5.4 https://github.com/glottolog/glottolog-cldf ..
 Adding `--language-caveats data/curation/dataset_language_caveats.tsv` applies corrections made after
 v1.1.0 (see [`data/SOURCES.md`](data/SOURCES.md)), so the digest will differ.
 
-Without it, that reproduces the content of `data/atlas.rl` offline from the pinned Glottolog release, the committed
+Without it, and with the v1.1.0 code (see below), that reproduces the content of `data/atlas.rl` offline from the pinned Glottolog release, the committed
 Hugging Face and LinguaMeta snapshots and the curated dataset caveats. The build prints how many LinguaMeta entries matched
 by glottocode, by ISO code, didn't match or conflicted, and how many country figures had no
 Glottolog `SPOKEN_IN` edge. To regenerate `data/raw/linguameta.tsv` from LinguaMeta itself
@@ -247,6 +250,10 @@ Glottolog `SPOKEN_IN` edge. To regenerate `data/raw/linguameta.tsv` from LinguaM
 ./target/release/atlas extract-linguameta --from ../url-nlp/linguameta/data --out data/raw/linguameta.tsv
 ``` Every build starts from an empty store, writes
 `data/atlas.building.rl`, and replaces `data/atlas.rl` only if it succeeds.
+
+**Rebuilding v1.1.0 exactly** needs the code that made it (commit `a69e341`). Later code adds
+review-flag properties and recognises more licence IDs, so it gives a different digest from the
+same inputs.
 
 **Verify a rebuild.** The rebuilt `.rl` file won't match `data/CHECKSUMS.sha256` byte for
 byte: Relate's storage layout differs between builds of the same inputs. Compare content
@@ -349,8 +356,10 @@ old facts, transfer modes, sign-language exclusion, speaker matching (glottocode
 fallback, no new `SPOKEN_IN` edges), speaker sums that skip missing figures, data-ready
 gaps, description levels and model-card evaluation results (scale, language attribution
 by config or by a single shared dataset language, ambiguous multi-language results, training splits, malformed entries, dataset stubs, BLOCKED models not
-counted), curated dataset caveats (applied to the right datasets, excluded from
-`ready_verified`, a stale row failing the build; caveats on one language apply only to it and the named tasks), the highest-leverage fix grouping, and a
+counted), cards with several licences, training-data disclosure and review flags, curated
+dataset caveats (applied to the right datasets, excluded from `ready_verified`, a stale row
+failing the build; caveats on one language apply only to it and the named tasks), the
+highest-leverage fix grouping, and a
 content digest that is equal across rebuilds. See [`tests/fixtures/README.md`](tests/fixtures/README.md).
 
 ## Project layout
@@ -367,6 +376,7 @@ content digest that is equal across rebuilds. See [`tests/fixtures/README.md`](t
 | `src/caveats.rs` | Reads the curated caveats and sets them on datasets, or on a dataset's link to one language |
 | `src/codes.rs` | Maps HF language tags (ISO 639-1/639-3) to Glottolog |
 | `src/licenses.rs` | Classifies licences: commercial use, derivatives, family |
+| `src/training_data.rs` | Training-data disclosure and review flags |
 | `src/queries.rs` | The query pack and the base-chain verdict pass |
 | `src/main.rs` | The `atlas` command line |
 | `scripts/mcp_smoke.py` | Checks the MCP server and the agent recipes against the CLI |

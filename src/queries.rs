@@ -9,9 +9,9 @@
 //! - INCOMPLETE if any link in the chain has an unknown licence or wasn't fetched;
 //! - CLEAR otherwise.
 //!
-//! Training-data licences are reported separately by `lineage` as an advisory: whether a
-//! dataset's licence binds models trained on it is legally unsettled, so it doesn't change
-//! coverage.
+//! Training-data licences are reported separately, as review flags (see
+//! [`crate::training_data`]): whether a dataset's licence binds models trained on it is
+//! legally unsettled, so they don't change coverage.
 
 use anyhow::Result;
 use serde_json::{json, Value as Json};
@@ -231,14 +231,32 @@ RETURN a.id AS artifact, 'base model' AS role, depth, coalesce(a.stub, false) AS
 ORDER BY depth, artifact
 "#;
 
-/// Q3b. Datasets that the model or any of its base models was trained on, with licences.
+/// Q3b. Datasets that the model or any of its base models declares as training data, with
+/// licences. `depth` 1 is the model's own data; more means inherited through a base model.
+/// `declared_by` is the nearest chain link that declares the dataset.
 pub const LINEAGE_DATA: &str = r#"
 MATCH (m:Model {id: $id})
-MATCH p = (m)-[:DERIVED_FROM*0..]->(:Model)-[:TRAINED_ON]->(d:Dataset)
-WITH d, min(length(p)) AS depth
+MATCH p = (m)-[:DERIVED_FROM*0..]->(by:Model)-[:TRAINED_ON]->(d:Dataset)
+WITH d, by, min(length(p)) AS hops
+ORDER BY hops, by.id
+WITH d, min(hops) AS depth, collect(by.id)[0] AS declared_by
 OPTIONAL MATCH (d)-[:LICENSED_AS]->(lic:License)
-RETURN d.id AS artifact, 'training data' AS role, depth, coalesce(d.stub, false) AS stub,
-       lic.id AS license, lic.commercial AS commercial, lic.derivatives AS derivatives
+RETURN d.id AS artifact, 'training data' AS role, depth, declared_by,
+       coalesce(d.stub, false) AS stub,
+       lic.id AS license, lic.commercial AS commercial, lic.derivatives AS derivatives,
+       d.license_name AS license_name, d.license_link AS license_link, d.gated AS gated
+ORDER BY depth, artifact
+"#;
+
+/// Q3c. How many training datasets each link of a model's base-model chain declares, and any
+/// references on its card that aren't repo IDs (a local file, a URL).
+pub const LINEAGE_DISCLOSURE: &str = r#"
+MATCH (m:Model {id: $id})
+MATCH p = (m)-[:DERIVED_FROM*0..]->(a:Model)
+WITH a, min(length(p)) AS depth
+OPTIONAL MATCH (a)-[:TRAINED_ON]->(d:Dataset)
+RETURN a.id AS artifact, depth, coalesce(a.stub, false) AS stub,
+       count(DISTINCT d.id) AS datasets, a.unresolvable_refs AS unresolvable_refs
 ORDER BY depth, artifact
 "#;
 
@@ -423,23 +441,6 @@ pub fn lineage_verdict(rows: &[Row]) -> &'static str {
     });
     if blocked {
         return "BLOCKED";
-    }
-    if rows
-        .iter()
-        .any(|r| r["stub"] == true || r["commercial"].is_null())
-    {
-        return "INCOMPLETE";
-    }
-    "CLEAR"
-}
-
-/// Advisory verdict over training-data rows of [`LINEAGE_DATA`].
-pub fn data_verdict(rows: &[Row]) -> &'static str {
-    if rows.is_empty() {
-        return "NONE_DECLARED";
-    }
-    if rows.iter().any(|r| r["commercial"] == false) {
-        return "NON_COMMERCIAL_DATA";
     }
     if rows
         .iter()

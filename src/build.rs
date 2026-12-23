@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use serde_json::Value as Json;
 
 use crate::db::{Row, Store};
-use crate::{caveats, evals, glottolog, huggingface, linguameta, queries};
+use crate::{caveats, evals, glottolog, huggingface, linguameta, queries, training_data};
 
 #[derive(Debug)]
 pub struct BuildReport {
@@ -16,6 +16,8 @@ pub struct BuildReport {
     pub speakers: Option<linguameta::LoadReport>,
     /// Model counts per base-model chain verdict.
     pub verdicts: Vec<Row>,
+    /// Model counts per training-data disclosure level.
+    pub disclosure: Vec<Row>,
     /// Model-card evaluation results, if `--evals` was given (needs `--hf`).
     pub evals: Option<evals::LoadReport>,
     /// Curated dataset caveats, if `--caveats` was given (needs `--hf`).
@@ -62,17 +64,24 @@ pub fn build(
             Some(path) => Some(linguameta::load(&mut store, &linguameta::read(path)?)?),
             None => None,
         };
-        let (huggingface, verdicts) = match hf {
+        let (huggingface, verdicts, disclosure) = match hf {
             Some(path) => {
                 let loaded = huggingface::load(&mut store, path)?;
                 queries::compute_verdicts(&mut store)?;
+                training_data::compute(&mut store)?;
                 let verdicts = store.rows(
                     "MATCH (m:Model) RETURN m.base_verdict AS verdict, count(*) AS models ORDER BY verdict",
                     Json::Null,
                 )?;
-                (Some(loaded), verdicts)
+                let disclosure = store.rows(
+                    "MATCH (m:Model) WHERE m.stub = false
+                     RETURN m.data_disclosure AS disclosure, count(*) AS models
+                     ORDER BY disclosure",
+                    Json::Null,
+                )?;
+                (Some(loaded), verdicts, disclosure)
             }
-            None => (None, Vec::new()),
+            None => (None, Vec::new(), Vec::new()),
         };
         // Before evals, so caveats can only match datasets from the HF metadata, not stubs
         // that evaluation results create.
@@ -97,6 +106,7 @@ pub fn build(
             huggingface,
             speakers,
             verdicts,
+            disclosure,
             evals,
             caveats: dataset_caveats,
             language_caveats,

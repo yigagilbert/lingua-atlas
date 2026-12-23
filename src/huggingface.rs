@@ -5,7 +5,9 @@
 //! 2. [`load`] reads the JSONL and writes the graph (no network).
 //!
 //! Creates:
-//! - `(:Model {id, url, downloads, likes, last_modified, stub})`, same for `:Dataset`
+//! - `(:Model {id, url, downloads, likes, last_modified, stub})`, same for `:Dataset`, plus the
+//!   licence terms as declared: `declared_licenses`, `license_name`, `license_link`, `gated`,
+//!   `revision`
 //! - `(m|d)-[:COVERS]->(:Language)`, `(m|d)-[:FOR_TASK]->(:Task {name})`
 //! - `(m|d)-[:LICENSED_AS]->(:License {id, commercial, family})`
 //! - `(:Model)-[:DERIVED_FROM {how}]->(:Model)`: finetune, adapter, quantized, merge or base
@@ -25,7 +27,7 @@ use serde_json::{json, Value as Json};
 
 use crate::codes::{fix_waxal_code, is_waxal_dataset, query_tags, to_iso3};
 use crate::db::Store;
-use crate::licenses::classify;
+use crate::licenses::{classify_declared, normalise_ids};
 
 /// HF Hub API root. `HF_ENDPOINT` overrides the host (the variable HF's own tools use for
 /// mirrors), e.g. `HF_ENDPOINT=https://hf-mirror.com`.
@@ -207,10 +209,16 @@ pub fn normalise(kind: &str, info: &Json) -> Json {
 
     let (langs, ignored) = declared_languages(&card, &tags);
 
-    let license_id = card["license"].as_str().map(String::from).or_else(|| {
-        tags.iter()
-            .find_map(|t| t.strip_prefix("license:").map(String::from))
-    });
+    // A card can list several licences. Keep them all: the first alone can hide a
+    // non-commercial one.
+    let mut declared_licenses = normalise_ids(&strings(card.get("license")));
+    if declared_licenses.is_empty() {
+        let tagged: Vec<String> = tags
+            .iter()
+            .filter_map(|t| t.strip_prefix("license:").map(String::from))
+            .collect();
+        declared_licenses = normalise_ids(&tagged);
+    }
 
     let mut tasks = BTreeSet::new();
     if let Some(p) = info["pipeline_tag"].as_str() {
@@ -249,13 +257,34 @@ pub fn normalise(kind: &str, info: &Json) -> Json {
         "url": format!("https://huggingface.co/{prefix}{id}"),
         "languages": langs,
         "tasks": tasks,
-        "license": classify(license_id.as_deref()).to_json(),
+        "license": classify_declared(&declared_licenses).to_json(),
+        "declared_licenses": declared_licenses,
         "derived_from": derived.iter().map(|(id, how)| json!({ "id": id, "how": how })).collect::<Vec<_>>(),
         "trained_on": trained_on,
         "downloads": info.get("downloads"),
         "likes": info.get("likes"),
         "last_modified": info.get("lastModified"),
     });
+    // Custom terms, as written: `license_link` may be a path inside the repo.
+    for field in ["license_name", "license_link", "license_details"] {
+        let text = strings(card.get(field)).join(", ");
+        if !text.is_empty() {
+            rec[field] = json!(text);
+        }
+    }
+    let sources = strings(card.get("source_datasets"));
+    if kind == "dataset" && !sources.is_empty() {
+        rec["source_datasets"] = json!(sources);
+    }
+    // `gated` is false, "auto" or "manual"; keep one type.
+    match &info["gated"] {
+        Json::Bool(false) => rec["gated"] = json!("no"),
+        Json::String(how) => rec["gated"] = json!(how),
+        _ => {}
+    }
+    if let Some(sha) = info["sha"].as_str() {
+        rec["revision"] = json!(sha);
+    }
     // Kept so the language rule can be re-checked without a new fetch.
     if !ignored.is_empty() {
         rec["ignored_language_tags"] = json!(ignored);
@@ -300,8 +329,18 @@ const MODEL_FIELDS: &[&str] = &[
     "downloads",
     "likes",
     "lastModified",
+    "gated",
+    "sha",
 ];
-const DATASET_FIELDS: &[&str] = &["tags", "cardData", "downloads", "likes", "lastModified"];
+const DATASET_FIELDS: &[&str] = &[
+    "tags",
+    "cardData",
+    "downloads",
+    "likes",
+    "lastModified",
+    "gated",
+    "sha",
+];
 /// Responses above this are refused. Large, but bounded.
 const MAX_BODY: u64 = 256 * 1024 * 1024;
 const RETRIES: u32 = 4;
@@ -636,7 +675,11 @@ fn upsert(label: &str) -> String {
 MERGE (a:{label} {{id: r.id}})
 SET a.url = r.url, a.downloads = r.downloads, a.likes = r.likes,
     a.last_modified = r.last_modified, a.stub = false,
-    a.language_count = size(r.languages)
+    a.language_count = size(r.languages),
+    a.declared_licenses = r.declared_licenses, a.license_name = r.license_name,
+    a.license_link = r.license_link, a.license_details = r.license_details,
+    a.source_datasets = r.source_datasets, a.gated = r.gated, a.revision = r.revision,
+    a.unresolvable_refs = r.unresolvable_refs
 MERGE (lic:License {{id: r.license.id}})
 SET lic.commercial = r.license.commercial, lic.derivatives = r.license.derivatives,
     lic.family = r.license.family
@@ -691,13 +734,17 @@ pub struct LoadReport {
 
 pub fn load_records(store: &mut Store, records: &[Json]) -> Result<LoadReport> {
     // Re-classify licences from their IDs, so classification changes apply to existing
-    // snapshots without a new fetch.
+    // snapshots without a new fetch. Snapshots up to v1.1.0 have no `declared_licenses`, only
+    // the first licence each card listed; the property stays missing for them.
     let records: Vec<Json> = records
         .iter()
         .cloned()
         .map(|mut r| {
-            let id = r["license"]["id"].as_str().map(String::from);
-            r["license"] = classify(id.as_deref()).to_json();
+            let ids = match r.get("declared_licenses") {
+                Some(declared) => strings(Some(declared)),
+                None => strings(r["license"].get("id")),
+            };
+            r["license"] = classify_declared(&ids).to_json();
             sanitize_refs(&mut r);
             fix_waxal_languages(&mut r);
             fix_wrong_tasks(&mut r);
@@ -839,6 +886,45 @@ mod tests {
         );
         assert_eq!(tasks("dataset", slid, json!(["asr"])), json!(["asr"]));
         assert_eq!(tasks("model", "a/b", json!(["asr"])), json!(["asr"]));
+    }
+
+    #[test]
+    fn every_declared_licence_and_custom_term_is_kept() {
+        let rec = normalise(
+            "dataset",
+            &json!({
+                "id": "a/d", "gated": "manual", "sha": "abc123",
+                "tags": ["license:cc-by-4.0", "license:cc-by-nc-4.0"],
+                "cardData": { "license": ["CC-BY-4.0", "cc-by-nc-4.0", "cc-by-4.0"],
+                              "license_name": "my-terms", "license_link": "LICENSE",
+                              "source_datasets": ["extended|squad"] }
+            }),
+        );
+        assert_eq!(
+            rec["declared_licenses"],
+            json!(["cc-by-4.0", "cc-by-nc-4.0"])
+        );
+        assert_eq!(rec["license"]["id"], "cc-by-4.0 + cc-by-nc-4.0");
+        assert_eq!(rec["license"]["commercial"], Json::Null);
+        assert_eq!(rec["license_name"], "my-terms");
+        assert_eq!(rec["license_link"], "LICENSE");
+        assert_eq!(rec["source_datasets"], json!(["extended|squad"]));
+        assert_eq!(rec["gated"], "manual");
+        assert_eq!(rec["revision"], "abc123");
+
+        // Without a card licence, every licence tag counts.
+        let tagged = normalise(
+            "dataset",
+            &json!({ "id": "a/t", "gated": false, "tags": ["license:mit", "license:other"] }),
+        );
+        assert_eq!(tagged["declared_licenses"], json!(["mit", "other"]));
+        assert_eq!(tagged["license"]["commercial"], Json::Null);
+        assert_eq!(tagged["gated"], "no");
+
+        let none = normalise("model", &json!({ "id": "a/n", "tags": [] }));
+        assert_eq!(none["declared_licenses"], json!([]));
+        assert_eq!(none["license"]["id"], "unknown");
+        assert!(none.get("gated").is_none());
     }
 
     #[test]

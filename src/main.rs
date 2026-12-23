@@ -5,8 +5,8 @@ use std::time::Instant;
 use anyhow::{bail, Result};
 use atlas::db::{Row, Store};
 use atlas::{
-    build, evals, huggingface, linguameta, queries, DEFAULT_EVALS, DEFAULT_HF, DEFAULT_SPEAKERS,
-    DEFAULT_STORE,
+    build, evals, huggingface, linguameta, queries, training_data, DEFAULT_EVALS, DEFAULT_HF,
+    DEFAULT_SPEAKERS, DEFAULT_STORE,
 };
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value as Json};
@@ -223,6 +223,17 @@ fn main() -> Result<()> {
                     "base-model chain verdicts: {}",
                     Json::Array(report.verdicts.iter().cloned().map(Json::Object).collect())
                 );
+                println!(
+                    "training-data disclosure: {}",
+                    Json::Array(
+                        report
+                            .disclosure
+                            .iter()
+                            .cloned()
+                            .map(Json::Object)
+                            .collect()
+                    )
+                );
             }
             if let Some(c) = &report.caveats {
                 println!(
@@ -402,23 +413,35 @@ fn query(store_path: &str, as_json: bool, max_langs: i64, command: &Command) -> 
         }
         Command::Lineage { model } => {
             let base = store.rows(queries::LINEAGE_BASE, json!({ "id": model }))?;
+            let links = store.rows(queries::LINEAGE_DISCLOSURE, json!({ "id": model }))?;
             let data = store.rows(queries::LINEAGE_DATA, json!({ "id": model }))?;
             let base_verdict = queries::lineage_verdict(&base);
-            let data_verdict = queries::data_verdict(&data);
+            let review = training_data::review(&links, data);
             if as_json {
+                let counts: Row = review
+                    .counts
+                    .iter()
+                    .map(|(flag, n)| (flag.to_string(), json!(n)))
+                    .collect();
+                let unresolvable: Vec<&Json> = links
+                    .iter()
+                    .filter_map(|r| r["unresolvable_refs"].as_array())
+                    .flatten()
+                    .collect();
                 emit(&serde_json::to_string_pretty(&json!({
                     "base_chain_verdict": base_verdict,
-                    "training_data_verdict": data_verdict,
+                    "data_disclosure": review.disclosure,
+                    "data_flags": review.flags,
+                    "datasets_per_flag": counts,
+                    "links_without_declared_data": review.undisclosed_links,
+                    "unresolvable_refs": unresolvable,
                     "base_chain": base,
-                    "training_data": data,
+                    "training_data": review.datasets,
                 }))?);
                 return Ok(());
             }
-            emit(&format!(
-                "base-model chain: {base_verdict}   (decides commercial coverage)\n\
-                 training data:    {data_verdict}   (advisory)\n"
-            ));
-            base.into_iter().chain(data).collect()
+            emit(&lineage_text(base_verdict, &base, &links, &review));
+            return Ok(());
         }
         Command::Find { q } => store.rows(queries::FIND, json!({ "q": q }))?,
         Command::Models { lang, task } => store.rows(
@@ -451,6 +474,71 @@ fn query(store_path: &str, as_json: bool, max_langs: i64, command: &Command) -> 
         emit(&table(&rows));
     }
     Ok(())
+}
+
+/// `lineage` as text: the verdict, what is disclosed, the review flags, then both tables.
+fn lineage_text(
+    base_verdict: &str,
+    base: &[Row],
+    links: &[Row],
+    review: &training_data::Review,
+) -> String {
+    if base.is_empty() {
+        return format!("base-model chain: {base_verdict}\n\n(no rows)");
+    }
+    let mut out = format!("base-model chain: {base_verdict}   (decides commercial coverage)\n");
+    let silent = review.undisclosed_links.len();
+    out += &format!(
+        "training data:    {}   ({} datasets declared; {silent} of {} chain links declare none)\n",
+        review.disclosure.unwrap_or("not fetched"),
+        review.datasets.len(),
+        links.len()
+    );
+    let flags: Vec<String> = review
+        .flags
+        .iter()
+        .map(|f| match review.counts.iter().find(|(name, _)| name == f) {
+            Some((_, n)) => format!("{f} ({n})"),
+            None => f.to_string(),
+        })
+        .collect();
+    out += &format!(
+        "review flags:     {}   (advisory; dataset counts in brackets)\n\n",
+        if review.disclosure.is_none() {
+            "unknown".to_string()
+        } else if flags.is_empty() {
+            "none in the declared data".to_string()
+        } else {
+            flags.join(", ")
+        }
+    );
+    out += &table(base);
+    if !review.datasets.is_empty() {
+        let rows: Vec<Row> = review
+            .datasets
+            .iter()
+            .cloned()
+            .map(|mut r| {
+                let flags: Vec<&str> = r["flags"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Json::as_str)
+                    .collect();
+                let flags = json!(flags.join(", "));
+                r.insert("flags".into(), flags);
+                // Only shown when some dataset has them.
+                for column in ["license_name", "license_link", "gated"] {
+                    if review.datasets.iter().all(|d| d[column].is_null()) {
+                        r.shift_remove(column);
+                    }
+                }
+                r
+            })
+            .collect();
+        out += &format!("\n\n{}", table(&rows));
+    }
+    out
 }
 
 fn cell(value: &Json) -> String {

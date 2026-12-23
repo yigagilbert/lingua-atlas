@@ -24,7 +24,8 @@ code is Apache-2.0 (see [`LICENSE`](../LICENSE)).
 
 All published findings ([`docs/findings.md`](../docs/findings.md)) refer to this snapshot.
 A later rebuild from a fresh Hugging Face fetch may differ, because the Hub changes; a
-rebuild from the committed inputs reproduces the digest above.
+rebuild from the committed inputs with the code of commit `a69e341` reproduces the digest above.
+Later code adds review-flag properties and recognises more licence IDs, so its digest differs.
 
 ## Glottolog
 
@@ -164,8 +165,8 @@ relationship instead. For the committed store:
 | Relationships | 711,868 |
 
 A rebuild with `--hf data/raw/hf.jsonl --speakers data/raw/linguameta.tsv --evals
-data/raw/evals.jsonl --caveats data/curation/dataset_caveats.tsv` from Glottolog v5.4 must
-print the same digest.
+data/raw/evals.jsonl --caveats data/curation/dataset_caveats.tsv` from Glottolog v5.4, with the
+code of commit `a69e341`, must print the same digest.
 
 After a rebuild, regenerate it with
 `shasum -a 256 data/raw/hf.jsonl data/raw/linguameta.tsv data/raw/evals.jsonl data/curation/dataset_caveats.tsv data/atlas.rl > data/CHECKSUMS.sha256`.
