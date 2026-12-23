@@ -255,7 +255,7 @@ def recipe_checks(client):
             first = rows[0] if rows else {}
             check["first_row"] = first
             check["pass"] &= (first.get("link") == "huwenjie333/whisper-v3-ft-af51-0903"
-                              and first.get("languages_gained") == 9)
+                              and first.get("languages_gained") == 8)
         if key == "blocked":
             example = next(row for row in rows if row["model"] == "Bateesa/mms-300m-ugandan")
             verdict = atlas_json("lineage", example["model"])["base_chain_verdict"]

@@ -59,6 +59,13 @@ Rules:
   `verified_commercial_datasets`, which leaves caveated datasets out; `atlas summary`
   reports `ready_verified`, the ready languages with at least one.
 
+**One known error isn't in the store.** `Sunbird/salt` has only text for Tooro (`ttj`) and Soga
+(`xog`), but the store links it to both for `asr` and `tts`. Don't cite it as speech data for either.
+The correction is curated in `data/curation/dataset_language_caveats.tsv`, but the v1.1.0 store was
+built before it, so nothing in the store shows it (card checked 23 December 2026). In a store
+built with that file, the `COVERS` edge has `caveat = 'text_only'` and `caveat_tasks`, and recipe 8
+applies them.
+
 To list them: `MATCH (d:Dataset) WHERE d.caveat IS NOT NULL RETURN d.id, d.caveat,
 d.caveat_note, d.caveat_source`.
 
@@ -75,7 +82,7 @@ compared with `atlas ready`, and the script also checks the Peacockery caveat an
 `verified_commercial_datasets > 0`. Recipe 9 is compared with `atlas evals`, and the models whose
 rows count must equal `evaluated_clear` for that language in `atlas gaps`. Recipe 10 is
 compared with `atlas leverage`, and its first Ugandan row must be
-`huwenjie333/whisper-v3-ft-af51-0903` with 9 languages. Row comparisons ignore row order where ORDER BY keys tie; no
+`huwenjie333/whisper-v3-ft-af51-0903` with 8 languages. Row comparisons ignore row order where ORDER BY keys tie; no
 rows or column values are otherwise discarded. The script's exact-ISO check runs the same
 Cypher through MCP and `atlas query`; `find` is a different, substring lookup (`find laj`
 also returns Khalaj and Khalaj Turkic), which the script records as a note only.
@@ -132,7 +139,7 @@ ORDER BY commercial_clear, unverified, targeted_publishers, targeted_models, all
 ```
 
 CLI: `./target/release/atlas --json gaps --country UG --task asr`.
-Expected snapshot: 60 languages; COVERED 7, INCOMPLETE 9, NON_COMMERCIAL_ONLY 4,
+Expected snapshot: 60 languages; COVERED 8, INCOMPLETE 8, NON_COMMERCIAL_ONLY 4,
 MULTILINGUAL_ONLY 32, DATA_ONLY 0, NOTHING 8. The statement is the complete GAPS constant
 from src/queries.rs, including its task, threshold and speech parameters. The last three
 columns (`speakers_in_country`, `speakers_total`, `description_level`, `evaluated_clear`)
@@ -238,8 +245,8 @@ LIMIT $k
 ```
 
 CLI: `./target/release/atlas --json nearest laj --task asr --commercial`.
-Verified result: Acoli (3 edges, 16 eligible models), Luo (Kenya and Tanzania) (5, 18),
-Adhola (5, 1), and Masai (11, 26). The first row is the nearest eligible relative;
+Verified result: Acoli (3 edges, 16 eligible models), Luo (Kenya and Tanzania) (5, 17),
+Adhola (5, 1), and Masai (11, 9). The first row is the nearest eligible relative;
 remaining rows give alternatives. Self matches are excluded. Only CLEAR targeted models enter `model_count` and `example_models`.
 
 ## 5. Languages whose only targeted models have INCOMPLETE chains, grouped by cause
@@ -286,8 +293,8 @@ CLI (prints and inlines exactly the recipe above):
 This is stricter than the GAPS status INCOMPLETE: **every** targeted model must be
 INCOMPLETE; GAPS also allows blocked alternatives alongside an incomplete model. The root
 model and the missing/unlicensed ancestor are both returned, so “cause” is actionable.
-Verified result: one group, Masaaba → `Sunbird/SunflowerASR-51-african-languages` →
-missing base `huwenjie333/whisper-v3-ft-af51-0903` (`stub=true`, licence null).
+Verified result: no rows for Uganda. Every language with an INCOMPLETE model now also has a
+BLOCKED or CLEAR one.
 If the 1,000-row limit is reached, split by country/model before treating results as complete.
 
 ## 6. Models declaring a commercial licence but having a BLOCKED chain
@@ -314,7 +321,7 @@ CLI:
 ./target/release/atlas --json query "$(python3 scripts/mcp_smoke.py --print-query blocked)"
 ```
 
-Verified result: 76 models, including `Bateesa/mms-300m-ugandan` (own Apache-2.0,
+Verified result: 70 models, including `Bateesa/mms-300m-ugandan` (own Apache-2.0,
 base-chain BLOCKED; also checked with `lineage`). A permissive declaration on the model
 does not override an inherited restriction.
 Run `lineage` for a returned model to inspect its cause. If 1,000 rows are returned,
@@ -358,8 +365,8 @@ CLI:
 Only languages with a LinguaMeta figure for that country appear; the rest are not zero, just
 unknown. Count them separately (`atlas summary`: `languages` minus `with_speaker_figure`).
 Verified result: Kenyi (3,100,000), Chiga (2,300,000), Lugbara and Teso (1,700,000 each),
-Lango and Southern Ma'di (1,600,000 each), Masaaba (1,300,000), Tooro (820,000),
-Karamojong (740,000), Nyoro (670,000). The script also checks the language list and
+Lango and Southern Ma'di (1,600,000 each), Tooro (820,000), Karamojong (740,000),
+Nyoro (670,000). The script also checks the language list and
 order against `atlas gaps`. Kenyi's figure is a single Wikipedia-sourced number; check it
 before quoting (see docs/findings.md).
 
@@ -385,17 +392,19 @@ WHERE NOT ($speech AND l.family = 'sign1238')
     MATCH (l)<-[:COVERS]-(m:Model)-[:FOR_TASK]->(:Task {name: $task})
     WHERE m.language_count <= $max_langs AND m.base_verdict = 'CLEAR'
   }
-MATCH (l)<-[:COVERS]-(d:Dataset)-[:FOR_TASK]->(:Task {name: $task})
+MATCH (l)<-[cov:COVERS]-(d:Dataset)-[:FOR_TASK]->(:Task {name: $task})
 WHERE d.language_count <= $max_langs
 OPTIONAL MATCH (d)-[:LICENSED_AS]->(lic:License)
-WITH l, sp, d, coalesce(lic.commercial = true, false) AS commercial
+WITH l, sp, d, coalesce(lic.commercial = true, false) AS commercial,
+     coalesce(d.caveat, CASE WHEN $task IN coalesce(cov.caveat_tasks, []) THEN cov.caveat END)
+       AS caveat
 ORDER BY d.downloads DESC, d.id
 WITH l, sp.speakers AS speakers_in_country,
      collect(DISTINCT CASE WHEN commercial THEN d.id END) AS commercial_ids,
      count(DISTINCT CASE WHEN NOT commercial THEN d.id END) AS other_datasets,
-     collect(DISTINCT CASE WHEN commercial AND d.caveat IS NOT NULL
-                           THEN d.id + ': ' + d.caveat END) AS dataset_caveats,
-     count(DISTINCT CASE WHEN commercial AND d.caveat IS NULL THEN d.id END)
+     collect(DISTINCT CASE WHEN commercial AND caveat IS NOT NULL
+                           THEN d.id + ': ' + caveat END) AS dataset_caveats,
+     count(DISTINCT CASE WHEN commercial AND caveat IS NULL THEN d.id END)
        AS verified_commercial_datasets
 WHERE size(commercial_ids) > 0
 OPTIONAL MATCH (m:Model)-[:COVERS]->(l)
@@ -426,15 +435,17 @@ CLI: `./target/release/atlas --json ready --country UG --task asr`.
 `status` is the GAPS status, recomputed in the query. A dataset counts as commercial only
 when its own licence has `commercial = true`; unknown licences count in `other_datasets`.
 Dataset licences and language tags are self-reported, some "datasets" are benchmark result
-repositories, and share-alike terms (CC-BY-SA) still apply. Verified result: 14 Ugandan
+repositories, and share-alike terms (CC-BY-SA) still apply. Verified result: 13 Ugandan
 languages, led by Kenyi, Chiga, Lugbara and Teso.
 
 `dataset_caveats` lists the counted commercial datasets that carry a caveat (`id: caveat`),
 and `verified_commercial_datasets` counts the commercial datasets with none (see
 [Known dataset caveats](#known-dataset-caveats)). Neither changes `commercial_datasets` or
-which languages are returned. For UG, 8 of the 14 rows have `verified_commercial_datasets = 0`
+which languages are returned. For UG, 8 of the 13 rows have `verified_commercial_datasets = 0`
 because their only commercial dataset is the Peacockery upload; state that caveat when
-recommending them. Across UG, KE and TZ, `ready_verified` in `atlas summary` is 6, 5 and 4.
+recommending them. Across UG, KE and TZ, `ready_verified` in `atlas summary` is 5, 5 and 5.
+Tooro's `verified_commercial_datasets = 1` is wrong: it counts `Sunbird/salt`, which has no Tooro
+speech. The corrected figures are 9 of 13 rows, and 4, 5 and 5.
 
 ## 9. Self-reported WER/CER for one language
 
@@ -559,8 +570,8 @@ for the country's languages, with the issue there (`unavailable`, `unknown-licen
 a commercially CLEAR targeted model if that link alone were fixed. A model only adds
 languages when that link is the only issue anywhere in its chain, and a language counts
 only if no CLEAR targeted model covers it yet. Rows are ordered by languages gained.
-Verified result for UG: `huwenjie333/whisper-v3-ft-af51-0903` (unavailable) first with 9
-languages (Amba (Uganda), Chiga, Konzo, Lendu, Lugbara, Masaaba, Ruuli, Teso, Tooro), via
+Verified result for UG: `huwenjie333/whisper-v3-ft-af51-0903` (unavailable) first with 8
+languages (Amba (Uganda), Chiga, Konzo, Lendu, Lugbara, Ruuli, Teso, Tooro), via
 `Sunbird/SunflowerASR-51-african-languages` and one LoRA derivative; then
 `Sunbird/asr-whisper-large-v2-salt` and `jq/whisper-large-v3-salt-plus-xog-myx-kin-swa`
 (unknown licence) with 2 each (Lugbara, Teso). This assumes the fixed link's own unseen

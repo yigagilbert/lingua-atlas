@@ -151,7 +151,8 @@ ORDER BY commercial_clear, unverified, targeted_publishers, targeted_models, all
 ///
 /// Curated caveats don't change readiness. `dataset_caveats` lists the commercial datasets
 /// counted here that carry one (`id: code`), and `verified_commercial_datasets` counts the
-/// commercial datasets without any caveat.
+/// commercial datasets without any caveat. A caveat on the dataset's `COVERS` edge counts only
+/// for that language and the tasks in `caveat_tasks`.
 pub const DATA_READY: &str = r#"
 MATCH (:Country {code: $country})<-[sp:SPOKEN_IN]-(l:Language)
 WHERE NOT ($speech AND l.family = 'sign1238')
@@ -159,17 +160,19 @@ WHERE NOT ($speech AND l.family = 'sign1238')
     MATCH (l)<-[:COVERS]-(m:Model)-[:FOR_TASK]->(:Task {name: $task})
     WHERE m.language_count <= $max_langs AND m.base_verdict = 'CLEAR'
   }
-MATCH (l)<-[:COVERS]-(d:Dataset)-[:FOR_TASK]->(:Task {name: $task})
+MATCH (l)<-[cov:COVERS]-(d:Dataset)-[:FOR_TASK]->(:Task {name: $task})
 WHERE d.language_count <= $max_langs
 OPTIONAL MATCH (d)-[:LICENSED_AS]->(lic:License)
-WITH l, sp, d, coalesce(lic.commercial = true, false) AS commercial
+WITH l, sp, d, coalesce(lic.commercial = true, false) AS commercial,
+     coalesce(d.caveat, CASE WHEN $task IN coalesce(cov.caveat_tasks, []) THEN cov.caveat END)
+       AS caveat
 ORDER BY d.downloads DESC, d.id
 WITH l, sp.speakers AS speakers_in_country,
      collect(DISTINCT CASE WHEN commercial THEN d.id END) AS commercial_ids,
      count(DISTINCT CASE WHEN NOT commercial THEN d.id END) AS other_datasets,
-     collect(DISTINCT CASE WHEN commercial AND d.caveat IS NOT NULL
-                           THEN d.id + ': ' + d.caveat END) AS dataset_caveats,
-     count(DISTINCT CASE WHEN commercial AND d.caveat IS NULL THEN d.id END)
+     collect(DISTINCT CASE WHEN commercial AND caveat IS NOT NULL
+                           THEN d.id + ': ' + caveat END) AS dataset_caveats,
+     count(DISTINCT CASE WHEN commercial AND caveat IS NULL THEN d.id END)
        AS verified_commercial_datasets
 WHERE size(commercial_ids) > 0
 OPTIONAL MATCH (m:Model)-[:COVERS]->(l)

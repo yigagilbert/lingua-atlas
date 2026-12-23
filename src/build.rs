@@ -20,11 +20,13 @@ pub struct BuildReport {
     pub evals: Option<evals::LoadReport>,
     /// Curated dataset caveats, if `--caveats` was given (needs `--hf`).
     pub caveats: Option<caveats::LoadReport>,
+    /// Caveats on one language of a dataset, if `--language-caveats` was given (needs `--hf`).
+    pub language_caveats: Option<caveats::LoadReport>,
 }
 
 /// Build a new store at `store_path` from Glottolog and, optionally, a fetch-hf JSONL file
 /// a LinguaMeta speaker TSV (written by `extract-linguameta`), a fetch-evals JSONL file and
-/// the curated dataset-caveats TSV.
+/// the curated caveat TSVs.
 ///
 /// Every build starts from an empty store: it writes `<name>.building.rl` next to the target
 /// and renames it over the old store only on success, so stale facts never survive a rebuild
@@ -36,11 +38,11 @@ pub fn build(
     hf: Option<&str>,
     speakers: Option<&str>,
     evals: Option<&str>,
-    caveats: Option<&str>,
+    caveats: caveats::Files,
     dialects: bool,
 ) -> Result<BuildReport> {
-    if caveats.is_some() && hf.is_none() {
-        anyhow::bail!("--caveats needs --hf: caveats attach to datasets from the HF metadata");
+    if (caveats.datasets.is_some() || caveats.languages.is_some()) && hf.is_none() {
+        anyhow::bail!("--caveats and --language-caveats need --hf: caveats attach to datasets from the HF metadata");
     }
     if evals.is_some() && hf.is_none() {
         anyhow::bail!(
@@ -74,8 +76,15 @@ pub fn build(
         };
         // Before evals, so caveats can only match datasets from the HF metadata, not stubs
         // that evaluation results create.
-        let caveats = match caveats {
+        let dataset_caveats = match caveats.datasets {
             Some(path) => Some(caveats::load(&mut store, &caveats::read(path)?)?),
+            None => None,
+        };
+        let language_caveats = match caveats.languages {
+            Some(path) => Some(caveats::load_languages(
+                &mut store,
+                &caveats::read_languages(path)?,
+            )?),
             None => None,
         };
         // After verdicts: loading results adds no models and never changes a verdict.
@@ -89,7 +98,8 @@ pub fn build(
             speakers,
             verdicts,
             evals,
-            caveats,
+            caveats: dataset_caveats,
+            language_caveats,
         }
     };
     if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
