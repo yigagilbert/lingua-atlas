@@ -14,7 +14,7 @@
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/globe-still.webp">
     <img src="docs/assets/globe.webp" width="100%"
-         alt="A slowly turning globe of 8,312 dots, one for each of the atlas's 8,623 languages that Glottolog gives coordinates for. Around East Africa, the 234 plotted languages of Uganda, Kenya and Tanzania are coloured by speech-recognition status: 18 covered by a commercially usable model, 9 whose models have an incomplete licence chain, and 207 with no targeted, commercially usable model.">
+         alt="A slowly turning globe of 8,312 dots, one for each of the atlas's 8,623 languages that Glottolog gives coordinates for. Around East Africa, the 234 plotted languages of Uganda, Kenya and Tanzania are coloured by speech-recognition status: 17 covered by a commercially usable model, 8 whose models have an incomplete licence chain, and 209 with no targeted, commercially usable model.">
   </picture>
 </p>
 
@@ -26,8 +26,8 @@
   <a href="scripts/render_globe.py"><code>scripts/render_globe.py</code></a>.</sub>
 </p>
 
-**Snapshot:** v1.2.0, the data behind every figure here except the globe, which still shows
-[v1.0.0](https://github.com/yigagilbert/lingua-atlas/releases/tag/v1.0.0) ([details](data/SOURCES.md#snapshot),
+**Snapshot:** [v1.2.0](https://github.com/yigagilbert/lingua-atlas/releases/tag/v1.2.0), the data
+behind the globe and every figure here ([details](data/SOURCES.md#snapshot),
 [what changed](docs/findings.md)).
 
 Lingua Atlas connects the Glottolog family tree of 8,600+ languages to the models and datasets
