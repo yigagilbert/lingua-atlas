@@ -229,7 +229,7 @@ pub fn fetch(models: &[String], out: impl AsRef<Path>, fresh: bool) -> Result<Fe
         fs::remove_file(out)?;
     }
 
-    let agent = ureq::Agent::new_with_defaults();
+    let agent = crate::huggingface::agent();
     let root = api();
     let mut report = FetchReport {
         models: models.len(),

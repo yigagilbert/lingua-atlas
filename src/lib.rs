@@ -11,6 +11,7 @@ pub mod huggingface;
 pub mod licenses;
 pub mod linguameta;
 pub mod queries;
+pub mod training_data;
 
 pub const DEFAULT_STORE: &str = "data/atlas.rl";
 pub const DEFAULT_HF: &str = "data/raw/hf.jsonl";

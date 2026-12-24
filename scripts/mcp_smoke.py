@@ -126,8 +126,8 @@ def documented_recipes():
                for key, parameters, statement in re.findall(pattern, source, re.S)]
     if [key for key, _, _ in recipes] != [
             "coverage", "models", "lineage", "nearest", "incomplete", "blocked",
-            "speakers", "ready", "evals", "leverage"]:
-        raise ValueError("Expected exactly the ten documented agent recipes")
+            "speakers", "ready", "evals", "leverage", "training"]:
+        raise ValueError("Expected exactly the eleven documented agent recipes")
     return recipes
 
 
@@ -172,6 +172,9 @@ def recipe_checks(client):
                              "--max-langs", str(parameters["max_langs"]))
         elif key == "lineage":
             cli = atlas_json("lineage", parameters["id"])["base_chain"]
+        elif key == "training":
+            cli = [{k: v for k, v in row.items() if k != "flags"}
+                   for row in atlas_json("lineage", parameters["id"])["training_data"]]
         elif key == "ready":
             cli = atlas_json("ready", "--country", parameters["country"],
                              "--task", parameters["task"],
