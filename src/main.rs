@@ -81,8 +81,8 @@ enum Command {
         countries: Vec<String>,
         #[arg(long, default_value = DEFAULT_HF)]
         out: String,
-        /// Max results per language tag (follows pagination up to this)
-        #[arg(long, default_value_t = 5000)]
+        /// Max results per language tag (follows pagination up to this; warns if it cuts any off)
+        #[arg(long, default_value_t = 50000)]
         limit: usize,
         /// Ignore earlier progress and refetch every language (replaces stored metadata)
         #[arg(long)]
@@ -297,6 +297,15 @@ fn main() -> Result<()> {
                     "resolved {} base models and {} training datasets; {} unavailable (kept as stubs)",
                     r.models, r.datasets, r.unavailable
                 );
+                if !r.failed.is_empty() {
+                    eprintln!(
+                        "{} lineage lookups failed temporarily: {}. Run the same command without \
+                         --fresh to retry them.",
+                        r.failed.len(),
+                        r.failed.join(", ")
+                    );
+                    std::process::exit(2);
+                }
             }
             if !report.failed.is_empty() {
                 eprintln!(

@@ -1,26 +1,35 @@
 # Findings: speech recognition coverage in Uganda, Kenya and Tanzania
 
-All figures refer to snapshot v1.1.0 (digest `809f9ec17903…`), data fetched 16 December 2026.
+All figures refer to snapshot v1.2.0 (digest `bdb0f3b1e743…`), data fetched 23–24 December 2026.
 
-**Changed since v1.0.0.** Two language-labelling errors and one wrong task tag were fixed, and
-the data refetched.
+**Changed since v1.1.0.** No language in Uganda, Kenya or Tanzania changes status, and the same 24
+country-language pairs are data-ready. The totals for the whole snapshot change a lot, for three reasons:
+
+- **Missing Arabic models.** v1.1.0 stopped at 5,000 results per language tag, which cut off
+  Arabic without saying so. With the limit raised, the snapshot has 22,252 models (12,041 before) and
+  8,236 datasets (7,463).
+- **Renamed repos.** A base model or dataset that a card names by its old Hugging Face name was
+  treated as unavailable. It is now linked to its current name. In this snapshot that moved 61 models
+  from `INCOMPLETE` to `CLEAR` and one to `BLOCKED`; v1.1.0 has the same error.
+- **Licences.** v1.1.0 kept only the first licence a card listed. All are now kept, more
+  licence names are recognised, and declared training data is flagged for review (section 3).
+
+The store now also includes the correction that `Sunbird/salt` has no Tooro speech (section 8).
+
+**Changed in v1.1.0, since v1.0.0.** Two language-labelling errors and one wrong task tag were
+fixed, and the data refetched.
 Logooli is no longer `COVERED` in Kenya and Tanzania: its code, `rag`, is also the tag for
 retrieval-augmented generation, and 2,239 of v1.0.0's 16,809 models were wrongly given to it
-(120 of 12,041 now). Masaaba is now `COVERED`: models trained on the WAXAL corpus label it
+(119 of 22,252 now). Masaaba is now `COVERED`: models trained on the WAXAL corpus label it
 `mas`, the code for Maasai. Taita is no longer `COVERED` in Kenya and Tanzania: its only
 targeted model, `UBC-NLP/Simba-SLID-49`, is tagged as speech recognition but identifies which
 language is spoken. The rules are in [`docs/schema.md`](schema.md#language-tags).
 
-**Corrected 23 December 2026, same snapshot.** `Sunbird/salt` was counted as speech data for
-Tooro, but its card lists Tooro as text only. Data-ready pairs that don't rely on one
-questionable upload fall from 15 to 14 (Uganda 5 to 4). The store isn't rebuilt, so `atlas ready`
-and `atlas summary` still print the old figures (section 8). No coverage figure changes.
-
-Snapshot: Hugging Face Hub metadata fetched 16 December 2026 (`data/raw/hf.jsonl`),
+Snapshot: Hugging Face Hub metadata fetched 23–24 December 2026 (`data/raw/hf.jsonl`),
 Glottolog v5.4, LinguaMeta speaker figures at commit `452a21a` (`data/SOURCES.md`).
 Task: automatic speech recognition (`--task asr`).
-Every number below comes from the committed store and the command shown with it, except
-section 8's corrected counts.
+Every number below comes from the committed store and the command shown with it, except where
+section 8 leaves out a wrong dataset link by hand.
 
 ## Summary
 
@@ -32,9 +41,9 @@ section 8's corrected counts.
 2. **About half of all languages are served only by models broader than the threshold**
    (by default, models listing more than 100 languages). This holds in all three countries
    at every threshold tested.
-3. **A model's own licence isn't enough.** 465 models in the snapshot declare a licence that
-   allows commercial use but either inherit a restriction (70) or can't be verified (395)
-   through their base-model chains. Among targeted ASR models only 22 of 1,707 (1.3%) do, yet
+3. **A model's own licence isn't enough.** 1,052 models in the snapshot declare a licence that
+   allows commercial use but either inherit a restriction (108) or can't be verified (944)
+   through their base-model chains. Among targeted ASR models only 61 of 2,681 (2.3%) do, yet
    across the three countries they are the only commercially licensed targeted models of 8
    of 25 languages (section 3).
 4. **A fixable part of Uganda's gap is metadata.** Eight Ugandan languages are `INCOMPLETE`:
@@ -80,15 +89,15 @@ ISO 639-1/639-3 tags to Glottolog. Umbrella codes with no single Glottolog langu
 **Targeted vs broad.** A model is *dedicated* if its card lists ≤ 10 languages, *regional*
 if it lists ≤ 100 (default `--max-langs`), and *broad* above that. Dedicated and regional
 models are *targeted*. On real cards, language counts
-peak at 1, at 98–99 and at 1,648. The 686 targeted models at 98–99 are mostly Whisper copies
-that list all of Whisper's languages, so at the default threshold they count as targeted for
+peak at 1, at 14 (mostly copies of Cohere Transcribe) and at 98–99; the broadest cluster is at
+1,648. The 693 targeted models at 98–99 are mostly Whisper copies that list all of Whisper's languages, so at the default threshold they count as targeted for
 Swahili and Somali. Country counts are the same at 50 and 100 (section 2), because every
 language they cover also has narrower models.
 
 **Licence chain.** Each model's `base_verdict` walks its full `DERIVED_FROM` chain with no
 depth limit: `BLOCKED` if any link is non-commercial or a base model forbids derivatives,
 `INCOMPLETE` if any link has an unknown licence or couldn't be fetched, otherwise `CLEAR`.
-Training-data licences are reported by `lineage` but don't affect coverage.
+Training-data licences are reported as flags for review but don't affect coverage (section 3).
 
 **Statuses.** `COVERED` (≥ 1 targeted model with a `CLEAR` chain), `INCOMPLETE` (targeted
 models exist, none `CLEAR`, at least one `INCOMPLETE`), `NON_COMMERCIAL_ONLY` (all targeted
@@ -220,9 +229,9 @@ verdict:
 
 | Own licence allows commercial use | Chain `CLEAR` | Chain `INCOMPLETE` | Chain `BLOCKED` |
 |---|---|---|---|
-| yes | 8,425 | 395 | 70 |
-| no | — | — | 1,227 |
-| unknown | — | 1,889 | 35 |
+| yes | 14,748 | 944 | 108 |
+| no | — | — | 1,689 |
+| unknown | — | 4,716 | 47 |
 
 ```text
 atlas query "MATCH (m:Model)-[:LICENSED_AS]->(l:License) WHERE m.stub = false
@@ -230,7 +239,7 @@ atlas query "MATCH (m:Model)-[:LICENSED_AS]->(l:License) WHERE m.stub = false
   count(*) AS models ORDER BY own_licence_commercial, chain_verdict"
 ```
 
-465 of 8,890 models (5.2%) that declare a commercial-use licence either inherit a
+1,052 of 15,800 models (6.7%) that declare a commercial-use licence either inherit a
 restriction or can't be verified. A coverage count based on the models' own licences
 would include all of them.
 
@@ -244,11 +253,11 @@ languages of Uganda, Kenya and Tanzania:
 | Speech synthesis | 16 | 16 | 0 |
 | Translation | 47 | 45 | 2: Masai, Tooro |
 
-Only 22 of 1,707 targeted ASR models with such a licence (1.3%) fail the chain, but all eight
+Only 61 of 2,681 targeted ASR models with such a licence (2.3%) fail the chain, but all eight
 languages depend on one of them, `Sunbird/SunflowerASR-51-african-languages` (Lugbara and Teso
 also on `Sunbird/asr-whisper-large-v3-salt`). This shows how fragile thin coverage is; it
-isn't a general rate. That model is also access-gated on Hugging Face, which the atlas
-doesn't record.
+isn't a general rate. That model is also access-gated on Hugging Face (`gated = 'auto'`),
+which doesn't affect its status.
 
 Examples (`atlas lineage <model>`):
 
@@ -257,6 +266,32 @@ Examples (`atlas lineage <model>`):
 | `Sunbird/asr-mms-salt` | CC-BY-NC-4.0 | BLOCKED | Base `facebook/mms-1b-all` is CC-BY-NC-4.0 |
 | `Sunbird/asr-whisper-large-v3-salt` | MIT | INCOMPLETE | Base `jq/whisper-large-v3-salt-plus-xog-myx-kin-swa` declares no licence |
 | `Sunbird/SunflowerASR-51-african-languages` | Apache-2.0 | INCOMPLETE | Base `huwenjie333/whisper-v3-ft-af51-0903` couldn't be fetched (private, gated or deleted) |
+
+**Declared training data.** A `CLEAR` chain says nothing about the data. Whether a dataset's licence
+binds the models trained on it is legally unsettled, so the atlas flags what to check instead of
+changing the verdict ([meaning of each flag](schema.md#training-data-licences)). For models with a
+`CLEAR` chain (a model can have several flags):
+
+| | All `CLEAR` models | Targeted ASR, `CLEAR` |
+|---|---:|---:|
+| Models | 14,748 | 2,620 |
+| No model in the chain names its training data | 9,962 | 1,584 |
+| At least one model in the chain names none (`undisclosed_data`) | 12,751 | 2,291 |
+| Names non-commercial data | 371 | 44 |
+| Names no-derivatives data | 62 | 13 |
+| Names share-alike data | 777 | 132 |
+| Names data under custom terms | 512 | 12 |
+| Names data with no recognised licence | 1,564 | 355 |
+| Names data that isn't publicly available | 1,220 | 459 |
+| No flags | 674 | 44 |
+
+```text
+atlas query "MATCH (m:Model) WHERE m.stub = false AND m.base_verdict = 'CLEAR'
+  UNWIND m.data_flags AS flag RETURN flag, count(*) AS models ORDER BY models DESC"
+```
+
+The main finding is missing information: 86% of `CLEAR` models have at least one undisclosed link. The
+flags see only what cards declare, so 371 is a lower bound, and "no flags" isn't a clearance.
 
 ## 4. Uganda's `INCOMPLETE` languages
 
@@ -447,14 +482,14 @@ the count of targeted datasets with a non-commercial or unknown licence):
 | Uganda | Tooro | INCOMPLETE | 820,000 | Peacockery/…-asr-shared-task (`atlas ready` also lists Sunbird/salt †) | 2 |
 | Uganda | Konzo | INCOMPLETE | 610,000 | Peacockery/…-asr-shared-task | 2 |
 | Uganda | Ruuli | INCOMPLETE | 160,000 | Peacockery/…-asr-shared-task | 2 |
-| Uganda | Bukusu | NON_COMMERCIAL_ONLY | — | Kencorpus/KenCorpus_audio, AndyOnyango/KenCorpus_audio, Peacockery/…-asr-shared-task | 0 |
+| Uganda | Bukusu | NON_COMMERCIAL_ONLY | — | Peacockery/…-asr-shared-task, Kencorpus/KenCorpus_audio, AndyOnyango/KenCorpus_audio | 0 |
 | Uganda | Amba (Uganda) | INCOMPLETE | — | Peacockery/…-asr-shared-task | 2 |
 | Uganda | Kuku | NON_COMMERCIAL_ONLY | — | Peacockery/…-asr-shared-task | 0 |
 | Uganda | Lendu | INCOMPLETE | — | Peacockery/…-asr-shared-task | 2 |
 | Uganda | Nubi | NON_COMMERCIAL_ONLY | — | Peacockery/…-asr-shared-task | 0 |
-| Uganda | Rundi | MULTILINGUAL_ONLY | — | DigitalUmuganda/Afrivoice_V2, Smalls001/ALBA | 1 |
+| Uganda | Rundi | MULTILINGUAL_ONLY | — | alba-dataset/ALBA, DigitalUmuganda/Afrivoice_V2 | 1 |
 | Kenya | Gusii | MULTILINGUAL_ONLY | 2,600,000 | Digital-Divide-Data/Gusii-ASR-Data-Subset-470H | 7 |
-| Kenya | Bukusu | NON_COMMERCIAL_ONLY | 1,400,000 | Kencorpus/KenCorpus_audio, AndyOnyango/KenCorpus_audio, Peacockery/…-asr-shared-task | 0 |
+| Kenya | Bukusu | NON_COMMERCIAL_ONLY | 1,400,000 | Peacockery/…-asr-shared-task, Kencorpus/KenCorpus_audio, AndyOnyango/KenCorpus_audio | 0 |
 | Kenya | Logooli | MULTILINGUAL_ONLY | 620,000 | Kencorpus/KenCorpus_audio, AndyOnyango/KenCorpus_audio | 0 |
 | Kenya | Marachi | MULTILINGUAL_ONLY | 160,000 | Kencorpus/KenCorpus_audio, AndyOnyango/KenCorpus_audio | 0 |
 | Kenya | Nubi | NON_COMMERCIAL_ONLY | — | Peacockery/…-asr-shared-task | 0 |
@@ -463,7 +498,7 @@ the count of targeted datasets with a non-commercial or unknown licence):
 | Tanzania | Matengo | DATA_ONLY | 150,000 | AfriSpeech/open-bible-speech-african | 0 |
 | Tanzania | Logooli | MULTILINGUAL_ONLY | — | Kencorpus/KenCorpus_audio, AndyOnyango/KenCorpus_audio | 0 |
 | Tanzania | Gusii | MULTILINGUAL_ONLY | — | Digital-Divide-Data/Gusii-ASR-Data-Subset-470H | 7 |
-| Tanzania | Rundi | MULTILINGUAL_ONLY | — | DigitalUmuganda/Afrivoice_V2, Smalls001/ALBA | 1 |
+| Tanzania | Rundi | MULTILINGUAL_ONLY | — | alba-dataset/ALBA, DigitalUmuganda/Afrivoice_V2 | 1 |
 
 `Peacockery/…-asr-shared-task` is `Peacockery/mozilla-common-voice-spontaneous-speech-asr-shared-task`.
 "—" means LinguaMeta has no figure for that country.
@@ -474,9 +509,9 @@ dataset for several tasks is credited with each task in each language. The
 speech synthesis and translation, but its language table gives Tooro (`ttj`) and Soga (`xog`)
 translated text only, and none of its 15 configs holds speech for either. Swahili has studio speech but no
 multi-speaker speech. Only Tooro's result changes here: Soga and Swahili are `COVERED`. Lugbara and
-Teso have both kinds of speech. (Public card and API; checked 23 December 2026.) The committed
-store still holds the Tooro link, so the commands in this section count it; the text and tables
-leave it out.
+Teso have both kinds of speech. (Public card and API; checked 23 December 2026.) The store
+keeps the Tooro link but marks it `text_only`: `atlas ready` still lists the dataset, and
+`ready_verified` doesn't count it. The text and tables here leave it out.
 
 `atlas summary --thresholds 100`: `ready` 13 (Uganda), 6 (Kenya), 5 (Tanzania), with
 `ready_speakers` of 10,390,000, 4,780,000 and 5,250,000 over the languages that have a
@@ -518,9 +553,7 @@ from MDC under MDC's terms; the atlas sees only Hugging Face, so it can't count 
 (Public pages only; checked 2 December 2026; not legal advice.) This caveat is now recorded
 in the graph (`Dataset.caveat = 'rehosted_restricted'`, from
 `data/curation/dataset_caveats.tsv`), and `ready_verified` in `atlas summary`, which leaves
-out caveated datasets, gives 15 (5, 5 and 5), one more than the 14 here, because the store predates
-the Tooro correction. A store built with `--language-caveats
-data/curation/dataset_language_caveats.tsv` gives the 14 (4, 5 and 5).
+out caveated datasets, gives the same 14 (4, 5 and 5).
 
 The datasets' licences (`atlas query` over `LICENSED_AS`): CC0-1.0 (the Peacockery set and ALBA),
 CC-BY-4.0 (KenCorpus, Gusii, Afrivoice, Sukuma corpus, Sukuma-Voices), Apache-2.0
@@ -559,9 +592,9 @@ Readings:
 ## 9. Evidence of quality
 
 Sections 1–8 count models that exist. This section asks which of them publish an error
-rate. The source is the `model-index` block of each model card, fetched for the 1,937
-targeted ASR models in the snapshot (`atlas fetch-evals --task asr`, 16 December 2026;
-`data/SOURCES.md`). 473 of them report at least one result; 1,138 results were loaded.
+rate. The source is the `model-index` block of each model card, requested for the 3,225
+targeted ASR models in the snapshot (`atlas fetch-evals --task asr`, 23–24 December 2026;
+`data/SOURCES.md`). 626 of them report at least one result; 1,832 results were loaded.
 
 A language counts as *evaluated* when at least one targeted model with a `CLEAR` chain
 reports a WER or CER for it on a split that isn't a training split (`evaluated_clear` in
@@ -598,16 +631,16 @@ Uganda's evaluated `COVERED` languages, with the lowest WER among counted result
 | Language | models counted | lowest WER (percent) | dataset | config | split | model |
 |---|---:|---:|---|---|---|---|
 | Ganda (`lug`) | 10 | 7.53 % | `common_voice` | `lg` | – | `indonesian-nlp/wav2vec2-luganda` |
-| Kinyarwanda (`kin`) | 6 | 16.19 % | `mozilla-foundation/common_voice_9_0` | `rw` | test | `nvidia/stt_rw_conformer_transducer_large` |
+| Kinyarwanda (`kin`) | 8 | 9.31 % | `almugabo/kinyarwanda_asr_clean_v1` | – | test | `almugabo/gemma-4-E2B-kinyarwanda-asr` |
 | Nyankole (`nyn`) | 2 | 55.48 % | `tericlabs` | `nyn` | test | `Tobius/Fine_tuned_kinyarwanda` |
-| Swahili (`swh`) | 36 | 13.52 % | `keystats/swahili_asr_data` | – | test | `Finiflowlabs/sauti-asr-v1` |
+| Swahili (`swh`) | 40 | 13.52 % | `keystats/swahili_asr_data` | – | test | `Finiflowlabs/sauti-asr-v1` |
 
 Readings:
 
 - **The rows measure different things.** Ganda's 7.53 % is on an old Common Voice release
-  with no split stated; Kinyarwanda's 16.19 % is on Common Voice 9's test split; Swahili's
-  13.52 % is on a dataset that lists Swahili, with no config. None of these can be
-  compared with each other.
+  with no split stated; Kinyarwanda's 9.31 % is on a dataset the model's author prepared, and
+  the same card gives 24.05 % on Common Voice clips; Swahili's 13.52 % is on a dataset that lists
+  Swahili, with no config. None of these can be compared with each other.
 - **Nyankole's best is weak.** Both counted models report on `tericlabs` with config
   `nyn`; the lower one is named `Fine_tuned_kinyarwanda`, and its card lists only Nyankole.
 - **Self-reported tags shape all of this.** The language list on a card is whatever its
@@ -615,7 +648,7 @@ Readings:
   `Clement33/whisper-small-dv` lists only Luo, and `MubarakB/whisper-base-en-v1` lists only
   Nyankole. The atlas takes card metadata as given. Such entries are illustrations of the
   self-reported-metadata limitation, not judgments about the models or their authors.
-- **Scale is often unstated.** Of the 958 WER results loaded, 159 have an unknown scale (a
+- **Scale is often unstated.** Of the 1,350 WER results loaded, 198 have an unknown scale (a
   value below 2 with no `%`, or a placeholder such as 99999999999999). They are listed in
   `atlas evals` with their scale and ranked only against other unknown-scale values; the
   table above uses percent-scale values only.
@@ -639,12 +672,12 @@ section (`atlas summary` and `atlas gaps`, compared before and after).
 Caveats, plainly:
 
 - **Self-reported.** These are numbers authors wrote on their own cards. Hugging Face marks
-  every one of the 1,138 results unverified. Nothing here re-ran a model.
+  every one of the 1,832 results unverified. Nothing here re-ran a model.
 - **Not comparable across rows.** Different datasets, splits and text normalisation. A
   lower number in one row doesn't mean a better model than another row. Compare only
   within one dataset, split and scale, and even then check the normalisation.
-- **A missing result doesn't mean a bad model.** Most cards carry no `model-index` at all
-  (1,464 of the 1,937 targeted models), including well-known Ugandan models: Sunbird's
+- **A missing result doesn't mean a bad model.** Most cards carry no `model-index`,
+  or none with results (2,599 of the 3,225 targeted models), including well-known Ugandan models: Sunbird's
   `asr-whisper-large-v3-salt` card has a `model-index` with no results.
 
 ## Limitations
@@ -661,7 +694,8 @@ Caveats, plainly:
   may remain, and a model with an undeclared base can be `CLEAR` by mistake. `INCOMPLETE` means "can't be verified from
   public metadata", not "unusable".
 - **Licences are screened, not interpreted.** This is a triage aid, not legal advice.
-  Training-data licences don't affect coverage.
+  Training-data licences are flagged for review and don't affect coverage; most cards name no
+  training data.
 - **Who is counted.** Country lists include extinct and cross-border languages. Uganda's
   `NOTHING` group includes one extinct, one nearly extinct and one moribund language.
 - **Unmapped codes.** Umbrella codes such as Luhya (`luy`), Kalenjin (`kln`) and Oromo

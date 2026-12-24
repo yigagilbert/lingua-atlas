@@ -79,8 +79,11 @@ different parts. The artifact still has one `LICENSED_AS` edge, to a `License` w
 lists them all, sorted (`cc-by-4.0 + cc-by-nc-4.0`). Its `commercial` and `derivatives` are
 set only when all of them agree on both; otherwise they are null, never the first one's.
 
-**Snapshot v1.1.0 has none of these properties**, and its licences are only the first one
-each card listed. They appear after the next `fetch-hf --fresh`.
+These properties are new in snapshot v1.2.0. In v1.1.0 each licence is only the first one the card
+listed.
+
+A repo renamed on Hugging Face is stored under its current name, and cards that use the old name
+are linked to it. Before v1.2.0 the old name became a stub, so it looked unavailable.
 
 ### Training-data licences
 
@@ -107,7 +110,7 @@ computed at build time over the model's whole `DERIVED_FROM` chain, say what to 
 
 A flag is a prompt for review, not a finding of a breach, and an empty list means nothing was
 found in the declared data, not that the model is cleared. Both properties are missing on
-stubs, and in the committed v1.1.0 store, which predates them; `atlas lineage` computes them
+stubs, and in stores before v1.2.0; `atlas lineage` computes them
 for any store and lists the dataset behind each flag.
 
 ### Curated dataset caveats
@@ -129,8 +132,8 @@ wrong for one language only. `atlas build ... --language-caveats <tsv>` sets `ca
 `caveat_tasks` (a list), `caveat_note`, `caveat_source` and `caveat_checked` on that dataset's
 `COVERS` edge, and fails if the store doesn't link the dataset to the language and to every task
 named. It counts as a caveat only for that language and those tasks. The only code is
-`text_only`: the dataset has text but no speech in that language. The committed v1.1.0 store was
-built before this file existed, so no edge in it has these properties.
+`text_only`: the dataset has text but no speech in that language. Stores before v1.2.0
+don't have these properties.
 
 A caveat never changes a licence, a status or `commercial_datasets`. `atlas ready` adds two
 columns: `dataset_caveats` (the counted commercial datasets that carry a caveat, as

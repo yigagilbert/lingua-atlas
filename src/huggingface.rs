@@ -344,6 +344,28 @@ const DATASET_FIELDS: &[&str] = &[
 /// Responses above this are refused. Large, but bounded.
 const MAX_BODY: u64 = 256 * 1024 * 1024;
 const RETRIES: u32 = 4;
+/// Longest one request may take. Without it, a connection that dies while the computer sleeps
+/// is waited on forever.
+const TIMEOUT: Duration = Duration::from_secs(180);
+/// Wait at least this long after HTTP 429: Hugging Face counts requests over minutes.
+const RATE_LIMIT_WAIT: u64 = 60;
+/// `resolve_lineage` saves after this many fetched records.
+const SAVE_EVERY: usize = 200;
+
+pub(crate) fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(TIMEOUT))
+        .build()
+        .into()
+}
+
+/// Whether asking again may work: network errors, 429 and 5xx, but not other HTTP errors.
+fn is_temporary(e: &anyhow::Error) -> bool {
+    !matches!(
+        e.downcast_ref::<ureq::Error>(),
+        Some(ureq::Error::StatusCode(code)) if *code < 500 && *code != 429
+    )
+}
 
 fn expand(fields: &[&str]) -> String {
     fields.iter().map(|f| format!("&expand={f}")).collect()
@@ -377,15 +399,17 @@ fn get_page(agent: &ureq::Agent, url: &str) -> Result<(Json, Option<String>)> {
         match outcome {
             Ok(page) => return Ok(page),
             Err(e) => {
-                let retryable = !matches!(
-                    e.downcast_ref::<ureq::Error>(),
-                    Some(ureq::Error::StatusCode(code)) if *code < 500 && *code != 429
-                );
                 attempt += 1;
-                if !retryable || attempt > RETRIES {
+                if !is_temporary(&e) || attempt > RETRIES {
                     return Err(e.context(format!("GET {url}")));
                 }
-                let wait = 2u64.pow(attempt);
+                let limited = matches!(
+                    e.downcast_ref::<ureq::Error>(),
+                    Some(ureq::Error::StatusCode(429))
+                );
+                let wait = 2u64
+                    .pow(attempt)
+                    .max(if limited { RATE_LIMIT_WAIT } else { 0 });
                 eprintln!("    retry {attempt}/{RETRIES} in {wait}s: {e}");
                 sleep(Duration::from_secs(wait));
             }
@@ -414,6 +438,9 @@ fn list_all(agent: &ureq::Agent, first: String, max: usize) -> Result<Vec<Json>>
         let (page, next) = get_page(agent, &u)?;
         items.extend(page.as_array().cloned().unwrap_or_default());
         if items.len() >= max {
+            if items.len() > max || next.is_some() {
+                eprintln!("    CUT OFF at {max} results, raise --limit to get the rest: {u}");
+            }
             items.truncate(max);
             break;
         }
@@ -424,6 +451,54 @@ fn list_all(agent: &ureq::Agent, first: String, max: usize) -> Result<Vec<Json>>
 
 pub(crate) fn get_json(agent: &ureq::Agent, url: &str) -> Result<Json> {
     get_page(agent, url).map(|(body, _)| body)
+}
+
+/// Note that `rec` was requested as `old`: Hugging Face redirects the old names of renamed
+/// repos, and names in a different case, to the current one. Cards keep the old name.
+fn add_alias(rec: &mut Json, old: &str) {
+    let mut names: BTreeSet<String> = strings(rec.get("renamed_from")).into_iter().collect();
+    names.insert(old.to_string());
+    rec["renamed_from"] = json!(names);
+}
+
+/// Point `derived_from` and `trained_on` at the current names of renamed repos, so they link
+/// to the fetched record instead of a stub that looks unavailable.
+fn follow_renames(records: &mut [Json]) {
+    let current: BTreeMap<(String, String), String> = records
+        .iter()
+        .flat_map(|r| {
+            let (kind, id) = key(r);
+            strings(r.get("renamed_from"))
+                .into_iter()
+                .map(move |old| ((kind.clone(), old), id.clone()))
+        })
+        .collect();
+    let now = |kind: &str, id: &str| {
+        current
+            .get(&(kind.to_string(), id.to_string()))
+            .cloned()
+            .unwrap_or_else(|| id.to_string())
+    };
+    for r in records.iter_mut() {
+        let own = r["id"].as_str().unwrap_or_default().to_string();
+        if let Some(bases) = r["derived_from"].as_array().cloned() {
+            let mut kept: BTreeMap<String, Json> = BTreeMap::new();
+            for mut base in bases {
+                let id = now("model", base["id"].as_str().unwrap_or_default());
+                // A card naming its own old name isn't derived from itself.
+                if id != own || base["id"] == json!(own) {
+                    base["id"] = json!(id);
+                    kept.entry(id).or_insert(base);
+                }
+            }
+            r["derived_from"] = kept.into_values().collect();
+        }
+        let data: BTreeSet<String> = strings(r.get("trained_on"))
+            .iter()
+            .map(|d| now("dataset", d))
+            .collect();
+        r["trained_on"] = json!(data);
+    }
 }
 
 /// Add a fetched record. A record seen again replaces the earlier one (newest metadata
@@ -438,6 +513,9 @@ fn merge(seen: &mut BTreeMap<(String, String), Json>, mut rec: Json) {
         let mut langs: BTreeSet<String> = strings(existing.get("languages")).into_iter().collect();
         langs.extend(strings(rec.get("languages")));
         rec["languages"] = json!(langs);
+        for old in strings(existing.get("renamed_from")) {
+            add_alias(&mut rec, &old);
+        }
     }
     seen.insert(key, rec);
 }
@@ -541,7 +619,7 @@ pub fn fetch(
         fs::remove_file(&progress)?;
     }
 
-    let agent = ureq::Agent::new_with_defaults();
+    let agent = agent();
     let (mut fetched, mut skipped_done, mut failed) = (0, 0, Vec::new());
     let total = iso3_codes.len();
     for (i, iso3) in iso3_codes.iter().enumerate() {
@@ -608,22 +686,28 @@ pub struct ResolveReport {
     pub models: usize,
     pub datasets: usize,
     pub unavailable: usize,
+    /// Still failing for a temporary reason (rate limit, network) after every round. Not
+    /// evidence that the repo is unavailable; running again retries them.
+    pub failed: Vec<String>,
 }
 
 /// Fetch base models and training datasets that are referenced but missing, so licence
 /// inheritance can be checked. Follows base models until none are missing (up to
 /// `max_rounds`). IDs that fail once (deleted, renamed or private) aren't requested
-/// again; they stay as stubs and the queries report them as INCOMPLETE.
+/// again; they stay as stubs and the queries report them as INCOMPLETE. Temporary failures
+/// are retried in the next round and reported if they never succeed.
 pub fn resolve_lineage(path: impl AsRef<Path>, max_rounds: usize) -> Result<ResolveReport> {
     let path = path.as_ref();
-    let agent = ureq::Agent::new_with_defaults();
+    let agent = agent();
     let mut records: BTreeMap<(String, String), Json> = read_jsonl(path)?
         .into_iter()
         .map(|r| (key(&r), r))
         .collect();
     let mut report = ResolveReport::default();
     let mut unavailable: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut unsaved = 0;
     for _ in 0..max_rounds {
+        report.failed.clear();
         let mut missing: BTreeSet<(String, String)> = BTreeSet::new();
         for r in records.values() {
             for d in r["derived_from"].as_array().into_iter().flatten() {
@@ -635,7 +719,17 @@ pub fn resolve_lineage(path: impl AsRef<Path>, max_rounds: usize) -> Result<Reso
                 missing.insert(("dataset".to_string(), id));
             }
         }
-        missing.retain(|k| !records.contains_key(k) && !unavailable.contains(k));
+        let aliases: BTreeSet<(String, String)> = records
+            .iter()
+            .flat_map(|((kind, _), r)| {
+                strings(r.get("renamed_from"))
+                    .into_iter()
+                    .map(move |old| (kind.clone(), old))
+            })
+            .collect();
+        missing.retain(|k| {
+            !records.contains_key(k) && !aliases.contains(k) && !unavailable.contains(k)
+        });
         // Base-model references that can't be repo IDs are never requested.
         for k in missing.iter().filter(|(_, id)| !is_repo_id(id)) {
             eprintln!("  unavailable {} {}: not a Hugging Face repo ID", k.0, k.1);
@@ -649,12 +743,26 @@ pub fn resolve_lineage(path: impl AsRef<Path>, max_rounds: usize) -> Result<Reso
             let url = format!("{}/{}s/{id}", api(), kind);
             match get_json(&agent, &url) {
                 Ok(info) => {
-                    records.insert((kind.clone(), id), normalise(&kind, &info));
+                    let mut rec = normalise(&kind, &info);
+                    let current = key(&rec);
+                    if current.1 != id {
+                        add_alias(&mut rec, &id);
+                    }
+                    merge(&mut records, rec);
                     if kind == "model" {
                         report.models += 1
                     } else {
                         report.datasets += 1
                     }
+                    unsaved += 1;
+                    if unsaved >= SAVE_EVERY {
+                        write_jsonl(path, records.values().cloned())?;
+                        unsaved = 0;
+                    }
+                }
+                Err(e) if is_temporary(&e) => {
+                    eprintln!("  failed {kind} {id}, will retry: {e:#}");
+                    report.failed.push(format!("{kind} {id}"));
                 }
                 Err(e) => {
                     eprintln!("  unavailable {kind} {id}: {}", unavailable_reason(&e));
@@ -736,7 +844,7 @@ pub fn load_records(store: &mut Store, records: &[Json]) -> Result<LoadReport> {
     // Re-classify licences from their IDs, so classification changes apply to existing
     // snapshots without a new fetch. Snapshots up to v1.1.0 have no `declared_licenses`, only
     // the first licence each card listed; the property stays missing for them.
-    let records: Vec<Json> = records
+    let mut records: Vec<Json> = records
         .iter()
         .cloned()
         .map(|mut r| {
@@ -751,6 +859,7 @@ pub fn load_records(store: &mut Store, records: &[Json]) -> Result<LoadReport> {
             r
         })
         .collect();
+    follow_renames(&mut records);
     let (models, datasets): (Vec<Json>, Vec<Json>) =
         records.into_iter().partition(|r| r["kind"] == "model");
     for (label, rows) in [("Model", &models), ("Dataset", &datasets)] {
@@ -925,6 +1034,34 @@ mod tests {
         assert_eq!(none["declared_licenses"], json!([]));
         assert_eq!(none["license"]["id"], "unknown");
         assert!(none.get("gated").is_none());
+    }
+
+    #[test]
+    fn renamed_repos_are_linked_under_their_current_name() {
+        let mut seen = BTreeMap::new();
+        let mut base = json!({ "kind": "model", "id": "new/base", "languages": [] });
+        add_alias(&mut base, "old/base");
+        merge(&mut seen, base);
+        // Seen again without the old name: it is kept.
+        merge(
+            &mut seen,
+            json!({ "kind": "model", "id": "new/base", "languages": [],
+                    "derived_from": [{ "id": "old/base", "how": "base" }] }),
+        );
+        let mut data = json!({ "kind": "dataset", "id": "org/multi_nli" });
+        add_alias(&mut data, "multi_nli");
+        let mut records: Vec<Json> = seen.into_values().collect();
+        records.push(data);
+        records.push(json!({ "kind": "model", "id": "a/m",
+            "derived_from": [{ "id": "old/base", "how": "finetune" }],
+            "trained_on": ["multi_nli", "org/multi_nli", "other"] }));
+        follow_renames(&mut records);
+        assert_eq!(records[0]["derived_from"], json!([]), "not its own base");
+        assert_eq!(
+            records[2]["derived_from"],
+            json!([{ "id": "new/base", "how": "finetune" }])
+        );
+        assert_eq!(records[2]["trained_on"], json!(["org/multi_nli", "other"]));
     }
 
     #[test]

@@ -26,7 +26,7 @@
   <a href="scripts/render_globe.py"><code>scripts/render_globe.py</code></a>.</sub>
 </p>
 
-**Snapshot:** v1.1.0, the data behind every figure here except the globe, which still shows
+**Snapshot:** v1.2.0, the data behind every figure here except the globe, which still shows
 [v1.0.0](https://github.com/yigagilbert/lingua-atlas/releases/tag/v1.0.0) ([details](data/SOURCES.md#snapshot),
 [what changed](docs/findings.md)).
 
@@ -219,7 +219,7 @@ nearest relative that has one (tree distance through the nearest common ancestor
 | `digest` | none; SHA-256 of the store's content (see below) |
 | `build` | `--glottolog` (required), `--hf`, `--speakers`, `--evals` (needs `--hf`), `--caveats` (needs `--hf`), `--language-caveats` (needs `--hf`), `--dialects` |
 | `extract-linguameta` | `--from` (required: `url-nlp/linguameta/data`), `--out` (`data/raw/linguameta.tsv`) |
-| `fetch-hf` | `--countries` (required), `--out` (`data/raw/hf.jsonl`), `--limit` (5000 per tag), `--fresh`, `--resolve-lineage` |
+| `fetch-hf` | `--countries` (required), `--out` (`data/raw/hf.jsonl`), `--limit` (50000 per tag), `--fresh`, `--resolve-lineage` |
 | `fetch-evals` | `--task` (`asr`), `--out` (`data/raw/evals.jsonl`), `--fresh`; the global `--max-langs` picks the models |
 
 Task names are normalised from Hugging Face pipeline tags: `asr`
@@ -234,26 +234,25 @@ Task names are normalised from Hugging Face pipeline tags: `asr`
 git clone --depth 1 --branch v5.4 https://github.com/glottolog/glottolog-cldf ../glottolog-cldf
 ./target/release/atlas build --glottolog ../glottolog-cldf/cldf --hf data/raw/hf.jsonl \
   --speakers data/raw/linguameta.tsv --evals data/raw/evals.jsonl \
-  --caveats data/curation/dataset_caveats.tsv
+  --caveats data/curation/dataset_caveats.tsv \
+  --language-caveats data/curation/dataset_language_caveats.tsv
 ```
 
-Adding `--language-caveats data/curation/dataset_language_caveats.tsv` applies corrections made after
-v1.1.0 (see [`data/SOURCES.md`](data/SOURCES.md)), so the digest will differ.
-
-Without it, and with the v1.1.0 code (see below), that reproduces the content of `data/atlas.rl` offline from the pinned Glottolog release, the committed
-Hugging Face and LinguaMeta snapshots and the curated dataset caveats. The build prints how many LinguaMeta entries matched
+That reproduces the content of `data/atlas.rl` offline from the pinned Glottolog release, the
+committed Hugging Face and LinguaMeta snapshots and the curated dataset caveats. The build prints how many LinguaMeta entries matched
 by glottocode, by ISO code, didn't match or conflicted, and how many country figures had no
 Glottolog `SPOKEN_IN` edge. To regenerate `data/raw/linguameta.tsv` from LinguaMeta itself
 (pinned commit in [`data/SOURCES.md`](data/SOURCES.md)):
 
 ```bash
 ./target/release/atlas extract-linguameta --from ../url-nlp/linguameta/data --out data/raw/linguameta.tsv
-``` Every build starts from an empty store, writes
+```
+
+Every build starts from an empty store, writes
 `data/atlas.building.rl`, and replaces `data/atlas.rl` only if it succeeds.
 
-**Rebuilding v1.1.0 exactly** needs the code that made it (commit `a69e341`). Later code adds
-review-flag properties and recognises more licence IDs, so it gives a different digest from the
-same inputs.
+**Rebuilding v1.1.0** needs the code and data of commit `a69e341`; later code gives a different
+digest from the same inputs.
 
 **Verify a rebuild.** The rebuilt `.rl` file won't match `data/CHECKSUMS.sha256` byte for
 byte: Relate's storage layout differs between builds of the same inputs. Compare content
@@ -267,7 +266,7 @@ on the committed store and on your rebuild (`--store path/to/rebuilt.rl`) and co
 `sha256` with the digest in [`data/SOURCES.md`](data/SOURCES.md). It hashes a sorted,
 canonical export of every node and relationship with its properties, so equal digests mean
 equal graphs. The input files (`hf.jsonl`, `linguameta.tsv`, `evals.jsonl`,
-`dataset_caveats.tsv`) do match their
+`dataset_caveats.tsv`, `dataset_language_caveats.tsv`) do match their
 checksums byte for byte.
 
 To refresh the Hugging Face snapshot (needs a network; only public, unauthenticated
@@ -280,7 +279,8 @@ requests are made, and `HF_ENDPOINT` points at a mirror):
 ./target/release/atlas fetch-evals --task asr --max-langs 100 --fresh
 ./target/release/atlas build --glottolog ../glottolog-cldf/cldf --hf data/raw/hf.jsonl \
   --speakers data/raw/linguameta.tsv --evals data/raw/evals.jsonl \
-  --caveats data/curation/dataset_caveats.tsv
+  --caveats data/curation/dataset_caveats.tsv \
+  --language-caveats data/curation/dataset_language_caveats.tsv
 ```
 
 `fetch-evals` reads the model list from the store (non-stub models for the task whose card
@@ -293,8 +293,8 @@ if any request keeps failing.
 `fetch-hf` saves after every language. Without `--fresh` it *resumes*: languages finished in
 an earlier run are skipped. With `--fresh` it refetches every language and replaces stored
 metadata. `--resolve-lineage` then fetches base models and training datasets that are
-referenced but missing; ones that are deleted, renamed or private stay as stubs and count
-as `INCOMPLETE`. If any language fails, the command lists it and exits with status 2; run it
+referenced but missing. Renamed ones are linked under their current name; deleted or private ones
+stay as stubs, and a chain that includes one counts as `INCOMPLETE`. If any language fails, the command lists it and exits with status 2; run it
 again to retry.
 
 ### Use it from an agent (MCP)

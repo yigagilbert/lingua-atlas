@@ -13,19 +13,19 @@ code is Apache-2.0 (see [`LICENSE`](../LICENSE)).
 
 | Field | Value |
 |---|---|
-| Snapshot | v1.1.0 (the earlier [v1.0.0](https://github.com/yigagilbert/lingua-atlas/releases/tag/v1.0.0) stays available; its digest is `a94ae3d8f55b…`) |
+| Snapshot | v1.2.0. Earlier ones: v1.1.0 is in commit `a69e341` (digest `809f9ec17903…`); [v1.0.0](https://github.com/yigagilbert/lingua-atlas/releases/tag/v1.0.0) has digest `a94ae3d8f55b…` |
 | Glottolog | v5.4, commit `84977fc` (10 November 2026) |
-| Hugging Face metadata | language queries, base models and training datasets all fetched 16 December 2026 |
-| Model-card evaluation results | fetched 16 December 2026 |
+| Hugging Face metadata | language searches 24 December 2026; base models and training datasets 23–24 December 2026 |
+| Model-card evaluation results | fetched 23–24 December 2026 |
 | LinguaMeta | commit `452a21a` (1 August 2025), extracted 2 December 2026 |
-| Dataset caveats | checked 3 December 2026 |
-| `atlas digest` | `809f9ec17903ffd157d228ccc253d73804d997d45a9aeb64d836ffab1bdc40ab` |
-| SHA-256 of `data/atlas.rl` | `1636af44d61d2d792f9c633f34c6b38412dfd21fbae3703fcba63cad9384a0f9` |
+| Dataset caveats | checked 3 December 2026; per-language caveats checked 23 December 2026 |
+| `atlas digest` | `bdb0f3b1e743c8926e6053b337f3fb90cc32d2a0996fa0ac5a6f9081ed001777` |
+| SHA-256 of `data/atlas.rl` | `59c560f5445ef36a0fb8bb5298d96c7c230b9832fb865a2ef7f9d973e28f16cd` |
 
 All published findings ([`docs/findings.md`](../docs/findings.md)) refer to this snapshot.
 A later rebuild from a fresh Hugging Face fetch may differ, because the Hub changes; a
-rebuild from the committed inputs with the code of commit `a69e341` reproduces the digest above.
-Later code adds review-flag properties and recognises more licence IDs, so its digest differs.
+rebuild from the committed inputs with the code in the same commit reproduces the digest above. To
+reproduce v1.1.0, check out commit `a69e341` and follow its own `data/SOURCES.md`.
 
 ## Glottolog
 
@@ -86,13 +86,15 @@ unmatched, 0 conflicting; 5,610 of 5,773 country figures landed on a Glottolog e
 | Field | Value |
 |---|---|
 | File | `data/raw/hf.jsonl` (committed) |
-| Fetched | 16 December 2026 |
+| Fetched | 23–24 December 2026. All 498 language searches ran on 24 December, on top of a run from the night before that had the old 5,000 limit, so a repo deleted in between may still be listed |
 | Command | `atlas fetch-hf --countries UG,KE,TZ,RW,SS,CD --resolve-lineage` |
 | Scope | every Glottolog language with an ISO 639-3 code spoken in those six countries |
-| Limit | 5,000 results per language tag, models and datasets |
+| Limit | 50,000 results per language tag, for models and for datasets; no search reached it. v1.1.0 used 5,000, which cut off Arabic |
 | Language rule | the card's `language` field decides; stray tags that look like codes are ignored, and WAXAL's wrong codes for Masaaba and Soga are corrected ([rules](../docs/schema.md#language-tags)) |
 | Task rule | the publisher's task tag, kept as published in this file; one wrong tag is corrected when the store is built ([rule](../docs/schema.md#task-tags)) |
-| Fields | repo ID, tags, card language and licence, pipeline tag, downloads, likes, last modified |
+| Renamed repos | stored under their current name; `renamed_from` lists the old names that cards still use |
+| Unavailable | 646 base models and training datasets named on cards couldn't be fetched (deleted, private or misspelt) and are kept as stubs |
+| Fields | repo ID, tags, card language, every declared licence with its name and link, access gating, commit read, pipeline tag, downloads, likes, last modified |
 | Access | unauthenticated public API only; no token is used or supported, so the snapshot holds only public metadata and anyone can reproduce it |
 
 ## Hugging Face model-card evaluation results
@@ -100,16 +102,16 @@ unmatched, 0 conflicting; 5,610 of 5,773 country figures landed on a Glottolog e
 | Field | Value |
 |---|---|
 | File | `data/raw/evals.jsonl` (committed) |
-| Fetched | 16 December 2026 |
+| Fetched | 23–24 December 2026 |
 | Endpoint | `GET https://huggingface.co/api/models/{id}?expand=model-index`, one request per model; returns only `_id`, `id` and the card's `model-index` (the same block as `cardData["model-index"]`) |
 | Command | `atlas fetch-evals --task asr --max-langs 100` |
-| Scope | the 1,938 non-stub models tagged as ASR whose card lists at most 100 languages. One, `UBC-NLP/Simba-SLID-49`, was later found not to be ASR, which leaves 1,937; it reported no results |
-| Result | 1,938 fetched (26 needed a second run after HTTP 429), none no longer public; 473 models with at least one result; 1,138 result lines (one per reported metric); 14 malformed entries skipped (6 non-numeric values, 5 results with no dataset, 3 `model-index` blocks that weren't lists) |
+| Scope | the 3,225 non-stub ASR models whose card lists at most 100 languages |
+| Result | 3,224 fetched; one, `AsadIsmail/whisper-large-v3-ternary`, was no longer public; 626 models with at least one result; 1,832 result lines (one per reported metric); 18 malformed entries skipped (8 non-numeric values, 7 results with no dataset, 3 `model-index` blocks that weren't lists) |
 | Access | unauthenticated public API only |
 
 Every result is self-reported by the model's author; Hugging Face's `verified` flag is false
-on all 1,138. The build matches 105 datasets already in the store and
-adds 28 stubs for datasets referenced only by results. Scale handling and the language
+on all 1,832. The build matches 144 datasets already in the store and
+adds 78 stubs for datasets referenced only by results. Scale handling and the language
 mapping are described in [`docs/schema.md`](../docs/schema.md).
 
 ## Curated dataset caveats
@@ -136,9 +138,8 @@ shows it and the date it was checked:
 **Caveats on one language of a dataset** are in `data/curation/dataset_language_caveats.tsv`
 (2 rows, checked 23 December 2026), loaded with `--language-caveats`. The
 [`Sunbird/salt` card](https://huggingface.co/datasets/Sunbird/salt) gives Tooro (`ttj`) and Soga
-(`xog`) translated text only (`text_only`, for `asr` and `tts`). **This file isn't part of v1.1.0**:
-the committed store, checksums and digest were made without it. A build that adds it has a different
-digest, and Uganda's `ready_verified` is 4 instead of 5.
+(`xog`) translated text only (`text_only`, for `asr` and `tts`). It is new in v1.2.0, and lowers
+Uganda's `ready_verified` from 5 to 4.
 
 Public pages only; not legal advice. A caveat changes no licence or status; it adds the
 `caveat*` properties and the columns described in [`docs/schema.md`](../docs/schema.md).
@@ -146,8 +147,8 @@ Public pages only; not legal advice. A caveat changes no licence or status; it a
 ## Checksums
 
 `data/CHECKSUMS.sha256` records the SHA-256 of `data/raw/hf.jsonl`,
-`data/raw/linguameta.tsv`, `data/raw/evals.jsonl`, `data/curation/dataset_caveats.tsv` and
-`data/atlas.rl` for the committed snapshot. Verify with:
+`data/raw/linguameta.tsv`, `data/raw/evals.jsonl`, `data/curation/dataset_caveats.tsv`,
+`data/curation/dataset_language_caveats.tsv` and `data/atlas.rl` for the committed snapshot. Verify with:
 
 ```bash
 shasum -a 256 -c data/CHECKSUMS.sha256
@@ -160,13 +161,13 @@ relationship instead. For the committed store:
 
 | Field | Value |
 |---|---|
-| `atlas digest` | `809f9ec17903ffd157d228ccc253d73804d997d45a9aeb64d836ffab1bdc40ab` |
-| Nodes | 34,059 |
-| Relationships | 711,868 |
+| `atlas digest` | `bdb0f3b1e743c8926e6053b337f3fb90cc32d2a0996fa0ac5a6f9081ed001777` |
+| Nodes | 45,114 |
+| Relationships | 856,209 |
 
 A rebuild with `--hf data/raw/hf.jsonl --speakers data/raw/linguameta.tsv --evals
-data/raw/evals.jsonl --caveats data/curation/dataset_caveats.tsv` from Glottolog v5.4, with the
-code of commit `a69e341`, must print the same digest.
+data/raw/evals.jsonl --caveats data/curation/dataset_caveats.tsv --language-caveats
+data/curation/dataset_language_caveats.tsv` from Glottolog v5.4 must print the same digest.
 
 After a rebuild, regenerate it with
-`shasum -a 256 data/raw/hf.jsonl data/raw/linguameta.tsv data/raw/evals.jsonl data/curation/dataset_caveats.tsv data/atlas.rl > data/CHECKSUMS.sha256`.
+`shasum -a 256 data/raw/hf.jsonl data/raw/linguameta.tsv data/raw/evals.jsonl data/curation/dataset_caveats.tsv data/curation/dataset_language_caveats.tsv data/atlas.rl > data/CHECKSUMS.sha256`.

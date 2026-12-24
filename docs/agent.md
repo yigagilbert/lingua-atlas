@@ -61,12 +61,10 @@ Rules:
   `verified_commercial_datasets`, which leaves caveated datasets out; `atlas summary`
   reports `ready_verified`, the ready languages with at least one.
 
-**One known error isn't in the store.** `Sunbird/salt` has only text for Tooro (`ttj`) and Soga
+**A dataset can be wrong for one language only.** `Sunbird/salt` has only text for Tooro (`ttj`) and Soga
 (`xog`), but the store links it to both for `asr` and `tts`. Don't cite it as speech data for either.
-The correction is curated in `data/curation/dataset_language_caveats.tsv`, but the v1.1.0 store was
-built before it, so nothing in the store shows it (card checked 23 December 2026). In a store
-built with that file, the `COVERS` edge has `caveat = 'text_only'` and `caveat_tasks`, and recipe 8
-applies them.
+The correction is curated in `data/curation/dataset_language_caveats.tsv` (card checked 23 December
+2026): the `COVERS` edge has `caveat = 'text_only'` and `caveat_tasks`, and recipe 8 applies them.
 
 To list them: `MATCH (d:Dataset) WHERE d.caveat IS NOT NULL RETURN d.id, d.caveat,
 d.caveat_note, d.caveat_source`.
@@ -181,7 +179,7 @@ ORDER BY languages, downloads DESC
 ```
 
 CLI: `./target/release/atlas --json models lug --task asr`.
-Verified result: 175 model rows. The `base_chain` column is `m.base_verdict`; `issue` and
+Verified result: 174 model rows. The `base_chain` column is `m.base_verdict`; `issue` and
 `issue_at` say why a chain isn't CLEAR and where; `kind` is the tier. All models are shown,
 including broad and blocked ones; only targeted CLEAR models count as commercial coverage.
 
@@ -324,7 +322,7 @@ CLI:
 ./target/release/atlas --json query "$(python3 scripts/mcp_smoke.py --print-query blocked)"
 ```
 
-Verified result: 70 models, including `Bateesa/mms-300m-ugandan` (own Apache-2.0,
+Verified result: 108 models, including `Bateesa/mms-300m-ugandan` (own Apache-2.0,
 base-chain BLOCKED; also checked with `lineage`). A permissive declaration on the model
 does not override an inherited restriction.
 Run `lineage` for a returned model to inspect its cause. If 1,000 rows are returned,
@@ -444,11 +442,10 @@ languages, led by Kenyi, Chiga, Lugbara and Teso.
 `dataset_caveats` lists the counted commercial datasets that carry a caveat (`id: caveat`),
 and `verified_commercial_datasets` counts the commercial datasets with none (see
 [Known dataset caveats](#known-dataset-caveats)). Neither changes `commercial_datasets` or
-which languages are returned. For UG, 8 of the 13 rows have `verified_commercial_datasets = 0`
-because their only commercial dataset is the Peacockery upload; state that caveat when
-recommending them. Across UG, KE and TZ, `ready_verified` in `atlas summary` is 5, 5 and 5.
-Tooro's `verified_commercial_datasets = 1` is wrong: it counts `Sunbird/salt`, which has no Tooro
-speech. The corrected figures are 9 of 13 rows, and 4, 5 and 5.
+which languages are returned. For UG, 9 of the 13 rows have `verified_commercial_datasets = 0`
+because their only commercial dataset with speech is the Peacockery upload (Tooro also lists
+`Sunbird/salt`, which has no Tooro speech); state that caveat when recommending them. Across UG,
+KE and TZ, `ready_verified` in `atlas summary` is 4, 5 and 5.
 
 ## 9. Self-reported WER/CER for one language
 
@@ -613,10 +610,10 @@ CLI: `./target/release/atlas --json lineage MoritzLaurer/mDeBERTa-v3-base-xnli-m
 `data_flags` for the model).
 `depth` 1 is the model's own data; more is inherited through the base model in `declared_by`.
 Verified result: seven datasets. `facebook/anli` is non-commercial (cc-by-nc-4.0) although the
-model is MIT and `CLEAR`; one states no licence; four aren't publicly fetchable (`stub`).
+model is MIT and `CLEAR`; two state no licence; two list several licences (shown joined with ` + `);
+one, `lingnli`, isn't publicly fetchable (`stub`). Some appear under their current name rather than
+the one on the card, e.g. `nyu-mll/multi_nli` for `multi_nli`.
 Report that as "declares non-commercial training data: review", not as a blocked model.
 No rows means the cards name no training data: say "not disclosed".
-`license_name`, `license_link` and `gated` are null in snapshot v1.1.0, and each licence there
-is only the first one the dataset's card listed, so check the live card before relying on it.
-In stores built after v1.1.0, `m.data_flags` and `m.data_disclosure` hold the summary; the
+`m.data_flags` and `m.data_disclosure` hold the summary (not in stores before v1.2.0); the
 meaning of each flag is in [the schema](schema.md#training-data-licences).
